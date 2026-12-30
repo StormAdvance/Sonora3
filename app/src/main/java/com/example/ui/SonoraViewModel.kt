@@ -94,6 +94,7 @@ class SonoraViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.Eagerly, SonoraSettings())
 
     val libraryCounts: StateFlow<LibraryCounts> = libraryRepo.libraryCounts
+        .distinctUntilChanged()
         .stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5000),
@@ -157,6 +158,7 @@ class SonoraViewModel @Inject constructor(
 
     val artCacheMap: StateFlow<Map<Long, com.example.core.library.data.db.TrackArtCacheEntity>> =
         database.artCacheDao().observeAll()
+            .distinctUntilChanged()
             .map { list -> list.associateBy { it.trackId } }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
@@ -196,43 +198,56 @@ class SonoraViewModel @Inject constructor(
     val isDiscoveringFolders: StateFlow<Boolean> = _isDiscoveringFolders.asStateFlow()
 
     val allTracks: StateFlow<List<TrackEntity>> = combine(
-        libraryRepo.allTracks,
+        libraryRepo.allTracks.distinctUntilChanged(),
         settings.map { it.hiddenTrackFingerprints }.distinctUntilChanged()
     ) { tracks, hidden ->
         if (hidden.isEmpty()) tracks else tracks.filter { it.fingerprint !in hidden }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val recentlyAdded: StateFlow<List<TrackEntity>> = libraryRepo.recentlyAdded
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val albums: StateFlow<List<AlbumSummary>> = libraryRepo.albums
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val artists: StateFlow<List<ArtistSummary>> = libraryRepo.artists
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val albumArtists: StateFlow<List<ArtistSummary>> = libraryRepo.albumArtists
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val genres: StateFlow<List<GroupSummary>> = libraryRepo.genres
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val composers: StateFlow<List<GroupSummary>> = libraryRepo.composers
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val years: StateFlow<List<GroupSummary>> = libraryRepo.years
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val folders: StateFlow<List<FolderSummary>> = libraryRepo.folders
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val playlists: StateFlow<List<PlaylistSummary>> = libraryRepo.playlists
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val tags: StateFlow<List<TagEntity>> = libraryRepo.tags
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val moods: StateFlow<List<MoodEntity>> = libraryRepo.moods
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val latestScanReport: StateFlow<ScanReportEntity?> = libraryRepo.latestScanReport
@@ -259,7 +274,9 @@ class SonoraViewModel @Inject constructor(
     ) { tracks, states ->
         val favFps = states.filter { it.isFavorite }.mapTo(HashSet()) { it.fingerprint }
         tracks.filter { it.fingerprint in favFps }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val personalStatesByFp: StateFlow<Map<String, com.example.core.library.data.db.TrackPersonalStateEntity>> =
         hub.personalStates

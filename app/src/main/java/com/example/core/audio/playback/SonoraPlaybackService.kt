@@ -273,7 +273,52 @@ class SonoraPlaybackService : MediaLibraryService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
+        val ffmpegStatus = com.example.core.audio.codec.FfmpegDecoderSupport.detect()
+        android.util.Log.i("SonoraAudio", "FFmpeg status: ${ffmpegStatus.detail}")
+
         val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioRenderers(
+                context: Context,
+                extensionRendererMode: Int,
+                mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
+                enableDecoderFallback: Boolean,
+                audioSink: AudioSink,
+                eventHandler: android.os.Handler,
+                eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener,
+                out: ArrayList<androidx.media3.exoplayer.Renderer>
+            ) {
+                super.buildAudioRenderers(
+                    context,
+                    extensionRendererMode,
+                    mediaCodecSelector,
+                    enableDecoderFallback,
+                    audioSink,
+                    eventHandler,
+                    eventListener,
+                    out
+                )
+                // Guarantee FfmpegAudioRenderer is registered when the native library is available
+                // while retaining native Media3 decoders ahead of it for efficient decoding.
+                val hasFfmpeg = out.any {
+                    it.javaClass.name == com.example.core.audio.codec.FfmpegDecoderSupport.FFMPEG_RENDERER_CLASS
+                }
+                if (!hasFfmpeg && ffmpegStatus.isFullyActive) {
+                    runCatching {
+                        val cls = Class.forName(com.example.core.audio.codec.FfmpegDecoderSupport.FFMPEG_RENDERER_CLASS)
+                        val ctor = cls.getConstructor(
+                            android.os.Handler::class.java,
+                            androidx.media3.exoplayer.audio.AudioRendererEventListener::class.java,
+                            AudioSink::class.java
+                        )
+                        val renderer = ctor.newInstance(eventHandler, eventListener, audioSink) as androidx.media3.exoplayer.Renderer
+                        out.add(renderer)
+                        android.util.Log.i("SonoraAudio", "Explicitly registered FfmpegAudioRenderer fallback.")
+                    }.onFailure { err ->
+                        android.util.Log.w("SonoraAudio", "Failed to instantiate FfmpegAudioRenderer: ${err.message}")
+                    }
+                }
+            }
+
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
@@ -283,7 +328,8 @@ class SonoraPlaybackService : MediaLibraryService() {
                 .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                 .setAudioProcessors(arrayOf(SonoraDspAudioProcessor()))
                 .build()
-        }
+        }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            .setEnableDecoderFallback(true)
 
         player = ExoPlayer.Builder(this, renderersFactory)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)

@@ -173,12 +173,18 @@ fun AudioEngineScreen(
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Signal Path", style = MaterialTheme.typography.titleMedium)
+                        val ffmpegStatus = remember { com.example.core.audio.codec.FfmpegDecoderSupport.detect() }
                         Text(
-                            "Source → Media3 Decoder → ${SonoraDspRuntime.lastSampleRateHz} Hz / ${SonoraDspRuntime.lastChannelCount}ch → " +
+                            "Source → Media3 Decoder${if (ffmpegStatus.isFullyActive) " + FFmpeg" else ""} → ${SonoraDspRuntime.lastSampleRateHz} Hz / ${SonoraDspRuntime.lastChannelCount}ch → " +
                                 (if (activeStages.isEmpty()) "32-bit Float Pass-through" else activeStages.joinToString(" → ")) +
                                 " → ${capabilities?.outputDevices?.firstOrNull()?.name ?: "AudioTrack"}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            ffmpegStatus.detail,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (ffmpegStatus.isFullyActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
                             "Note: Real Media3 32-bit float RBJ biquad DSP runs in-process. When USB Bit-Perfect is confirmed active on Android 14+, EQ, preamp, ReplayGain, crossfade, and software volume are bypassed.",

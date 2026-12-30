@@ -40,7 +40,7 @@ object SonoraCrashHandler {
         val sw = StringWriter()
         throwable.printStackTrace(PrintWriter(sw))
         return buildString {
-            appendLine("Sonora Crash Report")
+            appendLine("sonata Crash Report")
             appendLine("Time: ${formatter.format(Date(timestampMs))}")
             appendLine("App: $appVersion")
             appendLine("Device: $deviceInfo")

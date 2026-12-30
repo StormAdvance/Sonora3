@@ -835,16 +835,16 @@ fun SonoraArtwork(
         }
     }
 
+    val placeholderTop = MaterialTheme.colorScheme.surfaceContainer
+    val placeholderBottom = MaterialTheme.colorScheme.surfaceContainerHighest
+    val placeholderBrush = remember(placeholderTop, placeholderBottom) {
+        Brush.linearGradient(
+            colors = listOf(placeholderTop, placeholderBottom.copy(alpha = 0.72f))
+        )
+    }
     val boxModifier = modifier
         .clip(shape)
-        .background(
-            Brush.linearGradient(
-                colors = listOf(
-                    MaterialTheme.colorScheme.surfaceContainer,
-                    MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f)
-                )
-            )
-        )
+        .background(placeholderBrush)
 
     if ((resolvedCache != null && !resolvedCache.hasArt) || !artKey.hasAnySource) {
         Box(modifier = boxModifier, contentAlignment = Alignment.Center) {

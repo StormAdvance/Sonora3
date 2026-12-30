@@ -28,6 +28,9 @@
 -dontwarn androidx.media3.exoplayer.smoothstreaming.**
 -dontwarn androidx.media3.exoplayer.rtsp.**
 -dontwarn androidx.media3.decoder.**
+-keep class androidx.media3.decoder.ffmpeg.** { *; }
+-keep class org.jellyfin.media3.** { *; }
+-dontwarn org.jellyfin.media3.**
 
 # Widgets, Receivers, TileService, Workers
 -keep class com.example.core.companion.SonoraWidgetProvider { *; }

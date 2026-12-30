@@ -1,0 +1,167 @@
+name: Signed Release APKs (arm64 & arm32)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional tag name to publish a GitHub Release (leave blank for artifacts only)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-signed-apks:
+    name: Build Signed ${{ matrix.label }} APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            label: arm64
+          - abi: armeabi-v7a
+            label: arm32
+
+    env:
+      GRADLE_USER_HOME: ${{ github.workspace }}/.gradle
+      KEYSTORE_PATH: ${{ runner.temp }}/my-upload-key.jks
+      STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Validate release signing secrets
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RELEASE_KEYSTORE_BASE64}" ]; then
+            echo "::error::Missing repository secret RELEASE_KEYSTORE_BASE64 (base64-encoded upload JKS keystore)."
+            exit 1
+          fi
+          if [ -z "${STORE_PASSWORD}" ]; then
+            echo "::error::Missing repository secret STORE_PASSWORD."
+            exit 1
+          fi
+          if [ -z "${KEY_PASSWORD}" ]; then
+            echo "::error::Missing repository secret KEY_PASSWORD."
+            exit 1
+          fi
+          printf '%s' "${RELEASE_KEYSTORE_BASE64}" | tr -d '[:space:]' | base64 --decode > "${KEYSTORE_PATH}"
+          test -s "${KEYSTORE_PATH}"
+
+      - name: Ensure Gradle wrapper is executable
+        run: |
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+          fi
+
+      - name: Build signed release APK (${{ matrix.abi }})
+        run: |
+          set -euo pipefail
+          GRADLE_CMD="gradle"
+          if [ -x ./gradlew ]; then
+            GRADLE_CMD="./gradlew"
+          fi
+          "${GRADLE_CMD}" :app:assembleRelease -PtargetAbi="${{ matrix.abi }}" --no-daemon --stacktrace
+
+      - name: Verify APK signature and package output
+        id: pkg
+        run: |
+          set -euo pipefail
+          SRC_APK="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "${SRC_APK}" ]; then
+            echo "::error::Expected release APK not found at ${SRC_APK}"
+            exit 1
+          fi
+
+          APKSIGNER="$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME}}/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1)"
+          if [ -n "${APKSIGNER}" ]; then
+            "${APKSIGNER}" verify --print-certs "${SRC_APK}"
+          else
+            echo "::warning::apksigner not found in build-tools; skipping apksigner check."
+          fi
+
+          VERSION_LABEL="${GITHUB_REF_NAME}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.release_tag }}" ]; then
+            VERSION_LABEL="${{ inputs.release_tag }}"
+          fi
+          SAFE_VERSION="$(printf '%s' "${VERSION_LABEL}" | tr '/' '-')"
+          OUT_DIR="dist-release"
+          mkdir -p "${OUT_DIR}"
+          OUT_APK="${OUT_DIR}/sonata-${SAFE_VERSION}-${{ matrix.label }}-${{ matrix.abi }}.apk"
+          cp "${SRC_APK}" "${OUT_APK}"
+          sha256sum "${OUT_APK}" | sed "s|${OUT_DIR}/||" > "${OUT_DIR}/sonata-${SAFE_VERSION}-${{ matrix.label }}-${{ matrix.abi }}.sha256"
+          echo "apk_path=${OUT_APK}" >> "${GITHUB_OUTPUT}"
+          ls -lh "${OUT_DIR}"
+
+      - name: Upload signed APK artifact (${{ matrix.label }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonata-signed-${{ matrix.label }}-${{ matrix.abi }}
+          path: dist-release/*
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: |
+          rm -f "${KEYSTORE_PATH}"
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-signed-apks
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download signed APK artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: sonata-signed-*
+          merge-multiple: true
+
+      - name: Generate combined SHA-256 checksums
+        run: |
+          set -euo pipefail
+          cd release-assets
+          rm -f checksums.sha256
+          sha256sum *.apk > checksums.sha256
+          cat checksums.sha256
+          ls -lh
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          name: sonata ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            release-assets/*.apk
+            release-assets/checksums.sha256

@@ -682,7 +682,7 @@ fun shareTracks(context: Context, tracks: List<TrackEntity>) {
             if (t.artist.isNotBlank()) append(" — ${t.artist}")
             if (t.album.isNotBlank()) append(" (${t.album})")
         } else {
-            append("${tracks.size} songs from Sonora:\n")
+            append("${tracks.size} songs from sonata:\n")
             tracks.take(25).forEachIndexed { idx, t ->
                 append("${idx + 1}. ${t.title.ifBlank { t.displayName }}")
                 if (t.artist.isNotBlank()) append(" — ${t.artist}")

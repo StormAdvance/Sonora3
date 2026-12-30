@@ -761,7 +761,7 @@ fun FontsStudioSheet(
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(preset.label, style = MaterialTheme.typography.titleLarge.copy(fontFamily = disp))
                             Text("${preset.displayLabel} · ${preset.bodyLabel} · 03:45", style = MaterialTheme.typography.bodySmall.copy(fontFamily = body), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("موسيقى · Sonora", style = MaterialTheme.typography.bodySmall.copy(fontFamily = ar), color = MaterialTheme.colorScheme.primary)
+                            Text("موسيقى · sonata", style = MaterialTheme.typography.bodySmall.copy(fontFamily = ar), color = MaterialTheme.colorScheme.primary)
                         }
                         if (selected) Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
                     }

@@ -188,7 +188,7 @@ private val SETTINGS_SEARCH_INDEX = listOf(
     SettingsSearchEntry("Restore from backup", "import json tags moods ratings", SettingsCategory.BACKUP_DATA, "restore_backup"),
     SettingsSearchEntry("Listening stats & backup", "recap cards heatmaps export", SettingsCategory.BACKUP_DATA, "stats_backup"),
     SettingsSearchEntry("Replay app tour", "onboarding walkthrough guide", SettingsCategory.ABOUT, "tour"),
-    SettingsSearchEntry("About Sonora", "version crash report offline", SettingsCategory.ABOUT, "about")
+    SettingsSearchEntry("About sonata", "version crash report offline", SettingsCategory.ABOUT, "about")
 )
 
 /**
@@ -1389,7 +1389,7 @@ private fun NotificationsWidgetsSettingsPage(
                 )
                 SettingsActionRow(
                     title = "Home screen widget",
-                    subtitle = widgetMessage ?: "Pin the Sonora playback widget to your home screen",
+                    subtitle = widgetMessage ?: "Pin the sonata playback widget to your home screen",
                     icon = Icons.Rounded.Widgets,
                     index = 1,
                     count = 2,
@@ -1401,9 +1401,9 @@ private fun NotificationsWidgetsSettingsPage(
                                 mgr.isRequestPinAppWidgetSupported && mgr.requestPinAppWidget(provider, null, null)
                             }.getOrDefault(false)
                             widgetMessage = if (ok) "Follow your launcher prompt to place the widget"
-                            else "Add the Sonora widget from your launcher's widget picker"
+                            else "Add the sonata widget from your launcher's widget picker"
                         } else {
-                            widgetMessage = "Add the Sonora widget from your launcher's widget picker"
+                            widgetMessage = "Add the sonata widget from your launcher's widget picker"
                         }
                     },
                     testTag = "settings_widget_row"
@@ -1511,7 +1511,7 @@ private fun AboutSettingsPage(
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         item(key = "about_group") {
-            SettingsSection("Sonora") {
+            SettingsSection("sonata") {
                 SettingsActionRow(
                     title = "Replay app tour",
                     subtitle = "Walk through gestures, designs, lyrics & folders",
@@ -1522,7 +1522,7 @@ private fun AboutSettingsPage(
                     testTag = "settings_replay_tour_row"
                 )
                 SettingsActionRow(
-                    title = "About Sonora",
+                    title = "About sonata",
                     subtitle = if (hasCrashLog) "Version ${BuildConfig.VERSION_NAME} • Crash report saved"
                     else "Version ${BuildConfig.VERSION_NAME} • Offline-first",
                     icon = if (hasCrashLog) Icons.Rounded.BugReport else Icons.Rounded.Info,

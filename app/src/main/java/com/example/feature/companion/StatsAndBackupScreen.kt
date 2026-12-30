@@ -135,7 +135,7 @@ fun StatsAndBackupScreen(
                     if (prev != null) {
                         pendingRestoreJson = raw
                         pendingPreview = prev
-                    } else statusMsg = "Invalid Sonora backup file"
+                    } else statusMsg = "Invalid sonata backup file"
                 }
         }
     }

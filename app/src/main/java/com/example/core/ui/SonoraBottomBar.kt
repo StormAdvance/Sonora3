@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -91,10 +92,61 @@ import com.example.core.designsystem.GlassSurface
 import com.example.core.designsystem.SonoraTheme
 import com.example.core.designsystem.searchButtonShape
 import com.example.core.designsystem.segmentedCardShape
+import androidx.compose.runtime.staticCompositionLocalOf
 import com.example.core.library.data.prefs.NavTab
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import kotlin.math.abs
+
+/**
+ * Lightweight event bus for Smart Bottom Navigation tap-again-to-scroll-to-top.
+ * Emitting on a [SharedFlow] triggers zero root recompositions.
+ */
+class SonoraNavRetapController {
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val events: SharedFlow<String> = _events.asSharedFlow()
+
+    @Volatile
+    private var pendingKey: String? = null
+
+    fun requestScrollToTop(tabKey: String, deferIfReturning: Boolean = false) {
+        if (deferIfReturning) pendingKey = tabKey
+        _events.tryEmit(tabKey)
+    }
+
+    fun consumePending(tabKey: String): Boolean {
+        if (pendingKey == tabKey) {
+            pendingKey = null
+            return true
+        }
+        return false
+    }
+}
+
+val LocalSonoraNavRetapController = staticCompositionLocalOf<SonoraNavRetapController?> { null }
+
+object SonoraNavScroll {
+    /**
+     * Smoothly scrolls any [androidx.compose.foundation.lazy.LazyListState] back to the absolute top.
+     * Jumps near the top first when far down a very large library so animation stays fast and smooth.
+     */
+    suspend fun androidx.compose.foundation.lazy.LazyListState.smoothScrollToTopSmart(
+        reduceMotion: Boolean = false
+    ) {
+        if (firstVisibleItemIndex == 0 && firstVisibleItemScrollOffset == 0) return
+        if (reduceMotion) {
+            scrollToItem(0, 0)
+            return
+        }
+        if (firstVisibleItemIndex > 18) {
+            scrollToItem(14, 0)
+        }
+        animateScrollToItem(0, 0)
+    }
+}
 
 fun NavTab.icon(selected: Boolean): ImageVector = when (this) {
     NavTab.HOME -> if (selected) Icons.Rounded.Home else Icons.Outlined.Home
@@ -131,7 +183,14 @@ fun SonoraFloatingBottomBar(
     val motion = SonoraTheme.tokens.motion
     val shapes = SonoraTheme.tokens.themeConfig.shapes
     val searchShape = remember(shapes) { shapes.searchButtonShape() }
-    val barShape = RoundedCornerShape(36.dp)
+    val barShape = remember { RoundedCornerShape(36.dp) }
+    val isDark = SonoraTheme.tokens.isDark
+    val searchBorder = remember(isDark) {
+        androidx.compose.foundation.BorderStroke(
+            1.dp,
+            Color.White.copy(alpha = if (isDark) 0.16f else 0.55f)
+        )
+    }
     val cs = MaterialTheme.colorScheme
 
     val scrollState = rememberScrollState()
@@ -179,12 +238,13 @@ fun SonoraFloatingBottomBar(
                     allowLens = true,
                     modifier = Modifier
                         .wrapContentWidth()
-                        .heightIn(min = 68.dp)
+                        .wrapContentHeight()
+                        .heightIn(min = 64.dp, max = 96.dp)
                         .testTag("floating_bottom_bar")
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxHeight()
+                            .wrapContentHeight()
                             .onSizeChanged { viewportWidthPx = it.width }
                         .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                         .drawWithContent {
@@ -217,7 +277,7 @@ fun SonoraFloatingBottomBar(
                 ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxHeight()
+                            .wrapContentHeight()
                             .horizontalScroll(scrollState, enabled = scrollState.maxValue > 0)
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -253,9 +313,12 @@ fun SonoraFloatingBottomBar(
                                 color = containerColor,
                                 shadowElevation = 0.dp,
                                 modifier = Modifier
-                                    .height(54.dp)
+                                    .heightIn(min = 54.dp)
                                     .onGloballyPositioned { coords ->
-                                        tabBounds[tab.id] = coords.positionInParent().x.toInt() to coords.size.width
+                                        val nextBounds = coords.positionInParent().x.toInt() to coords.size.width
+                                        if (tabBounds[tab.id] != nextBounds) {
+                                            tabBounds[tab.id] = nextBounds
+                                        }
                                     }
                                     .squishyPress(interaction)
                                     .clip(CircleShape)
@@ -275,8 +338,8 @@ fun SonoraFloatingBottomBar(
                             ) {
                                 Row(
                                     modifier = Modifier
-                                        .fillMaxHeight()
-                                        .padding(horizontal = hPad),
+                                        .wrapContentHeight()
+                                        .padding(horizontal = hPad, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(if (selected) 6.dp else 0.dp)
                                 ) {
@@ -325,10 +388,7 @@ fun SonoraFloatingBottomBar(
                 shape = searchShape,
                 color = searchBg,
                 shadowElevation = 0.dp,
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    Color.White.copy(alpha = if (SonoraTheme.tokens.isDark) 0.16f else 0.55f)
-                ),
+                border = searchBorder,
                 modifier = Modifier
                     .size(64.dp)
                     .aspectRatio(1f)

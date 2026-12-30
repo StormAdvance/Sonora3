@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">سونورا</string>
+    <string name="app_name">سوناتا</string>
     <string name="tagline">استماع محلي بجودة الاستوديو</string>
 
     <!-- Navigation -->
@@ -12,14 +12,14 @@
     <!-- Onboarding -->
     <string name="onboard_skip">تخطي</string>
     <string name="onboard_next">متابعة</string>
-    <string name="onboard_finish">ابدأ مع سونورا</string>
+    <string name="onboard_finish">ابدأ مع سوناتا</string>
     <string name="onboard_welcome_title">موسيقاك، بنقائها.</string>
     <string name="onboard_welcome_body">مشغّل محلي يعمل بالكامل دون إنترنت مع مسار صوت شفاف وتصميم معبّر، بلا إعلانات أو حسابات أو تتبع.</string>
     <string name="onboard_principle_1">تشغيل مستقر لا يتقطع ولا يفقد موضعه</string>
     <string name="onboard_principle_2">ملفاتك وتقييماتك محفوظة بأمان على جهازك</string>
     <string name="onboard_principle_3">بسيط في الظاهر، عميق في الداخل</string>
     <string name="onboard_perm_title">السماح بالوصول إلى الصوت</string>
-    <string name="onboard_perm_body">يحتاج سونورا إذن قراءة ملفات الصوت الموجودة على جهازك فقط. لا يرفع أي ملفات ولا يطلب صلاحيات الصور أو الفيديو.</string>
+    <string name="onboard_perm_body">يحتاج سوناتا إذن قراءة ملفات الصوت الموجودة على جهازك فقط. لا يرفع أي ملفات ولا يطلب صلاحيات الصور أو الفيديو.</string>
     <string name="onboard_perm_grant">منح إذن الصوت</string>
     <string name="onboard_perm_granted">تم منح إذن الصوت</string>
     <string name="onboard_perm_notif_hint">الإشعارات اختيارية وتُستخدم فقط لإظهار تقدم الفحص والتحكم بالتشغيل.</string>
@@ -42,7 +42,7 @@
     <string name="home_scan_report">تقرير الفحص</string>
     <string name="home_recently_added">أضيف حديثاً</string>
     <string name="home_quick_tools">أدوات الاستوديو</string>
-    <string name="home_phase_badge">استوديو سونورا</string>
+    <string name="home_phase_badge">استوديو سوناتا</string>
     <string name="home_perm_banner_title">اربط مكتبتك المحلية</string>
     <string name="home_perm_banner_body">امنح إذن الصوت لفحص المقاطع والألبومات والمجلدات والملفات غير المضغوطة مباشرةً من جهازك.</string>
     <string name="home_empty_title">جاهز لمكتبتك الصوتية</string>
@@ -178,7 +178,7 @@
     <string name="info_close">إغلاق</string>
 
     <!-- About -->
-    <string name="about_title">حول سونورا</string>
+    <string name="about_title">حول سوناتا</string>
     <string name="about_privacy_pledge">بلا إعلانات. بلا حسابات. بلا تتبع. جميع ميزات الشبكة معطّلة افتراضياً.</string>
     <string name="about_roadmap">خارطة التنفيذ</string>
     <string name="about_phase1_status">مبنية ومختبرة</string>
@@ -224,7 +224,7 @@
     <!-- Widgets, Shortcuts & Quick Settings Tile -->
     <string name="np_play_pause">تشغيل أو إيقاف مؤقت</string>
     <string name="widget_idle_subtitle">اضغط لاستكمال الاستماع</string>
-    <string name="widget_description">أدوات تحكم التشغيل وعرض المقطع الحالي في سونورا</string>
+    <string name="widget_description">أدوات تحكم التشغيل وعرض المقطع الحالي في سوناتا</string>
     <string name="shortcut_resume">استكمال</string>
     <string name="shortcut_resume_long">استكمال التشغيل</string>
     <string name="shortcut_search">بحث</string>

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Sonora</string>
+    <string name="app_name">sonata</string>
     <string name="tagline">Studio-grade offline listening</string>
 
     <!-- Navigation -->
@@ -12,14 +12,14 @@
     <!-- Onboarding -->
     <string name="onboard_skip">Skip</string>
     <string name="onboard_next">Continue</string>
-    <string name="onboard_finish">Enter Sonora</string>
+    <string name="onboard_finish">Enter sonata</string>
     <string name="onboard_welcome_title">Your music, untouched.</string>
     <string name="onboard_welcome_body">Offline-first local listening with honest audio paths, expressive design, and zero ads, accounts, or tracking.</string>
     <string name="onboard_principle_1">Never stutters or loses your place</string>
     <string name="onboard_principle_2">Your files and ratings stay safe on device</string>
     <string name="onboard_principle_3">Simple on the surface, deep underneath</string>
     <string name="onboard_perm_title">Allow audio access</string>
-    <string name="onboard_perm_body">Sonora needs permission to read audio files already on your device. It never uploads files or requests photo/video access.</string>
+    <string name="onboard_perm_body">sonata needs permission to read audio files already on your device. It never uploads files or requests photo/video access.</string>
     <string name="onboard_perm_grant">Grant Audio Access</string>
     <string name="onboard_perm_granted">Audio access granted</string>
     <string name="onboard_perm_notif_hint">Notifications are optional and only show scan progress and playback controls.</string>
@@ -42,7 +42,7 @@
     <string name="home_scan_report">Scan Report</string>
     <string name="home_recently_added">Recently Added</string>
     <string name="home_quick_tools">Studio Tools</string>
-    <string name="home_phase_badge">Sonora Studio</string>
+    <string name="home_phase_badge">sonata Studio</string>
     <string name="home_perm_banner_title">Connect your local music</string>
     <string name="home_perm_banner_body">Grant audio permission to scan songs, albums, folders, and lossless tracks directly from this device.</string>
     <string name="home_empty_title">Ready for your collection</string>
@@ -178,7 +178,7 @@
     <string name="info_close">Close</string>
 
     <!-- About -->
-    <string name="about_title">About Sonora</string>
+    <string name="about_title">About sonata</string>
     <string name="about_privacy_pledge">Zero ads. Zero accounts. Zero analytics. All network features are off by default.</string>
     <string name="about_roadmap">Delivery Roadmap</string>
     <string name="about_phase1_status">Built &amp; Tested</string>
@@ -224,7 +224,7 @@
     <!-- Widgets, Shortcuts & Quick Settings Tile -->
     <string name="np_play_pause">Play or pause</string>
     <string name="widget_idle_subtitle">Tap to resume listening</string>
-    <string name="widget_description">Sonora playback controls and now playing display</string>
+    <string name="widget_description">sonata playback controls and now playing display</string>
     <string name="shortcut_resume">Resume</string>
     <string name="shortcut_resume_long">Resume playback</string>
     <string name="shortcut_search">Search</string>

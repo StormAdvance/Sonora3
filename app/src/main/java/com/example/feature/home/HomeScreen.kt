@@ -147,6 +147,21 @@ fun HomeScreen(
             onSaveScroll?.invoke(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
         }
     }
+    val retapController = com.example.core.ui.LocalSonoraNavRetapController.current
+    val reduceMotion = com.example.core.designsystem.SonoraTheme.tokens.motion.reduceMotion
+    androidx.compose.runtime.LaunchedEffect(retapController, listState, reduceMotion) {
+        if (retapController == null) return@LaunchedEffect
+        with(com.example.core.ui.SonoraNavScroll) {
+            if (retapController.consumePending("home")) {
+                listState.smoothScrollToTopSmart(reduceMotion)
+            }
+            retapController.events.collect { key ->
+                if (key == "home") {
+                    listState.smoothScrollToTopSmart(reduceMotion)
+                }
+            }
+        }
+    }
     val timePreset = remember {
         HomeDiscoveryHelpers.timeOfDayPresetForHour(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
     }

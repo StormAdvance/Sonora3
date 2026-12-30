@@ -21,6 +21,13 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val targetAbi = project.findProperty("targetAbi")?.toString()?.trim().orEmpty()
+    if (targetAbi.isNotEmpty()) {
+      ndk {
+        abiFilters += targetAbi.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+      }
+    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -111,6 +118,7 @@ dependencies {
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.session)
   implementation(libs.androidx.media3.common)
+  implementation(libs.jellyfin.media3.ffmpeg)
   implementation(libs.androidx.palette.ktx)
   implementation(libs.androidx.core.splashscreen)
   implementation(libs.androidx.graphics.shapes)

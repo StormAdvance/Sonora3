@@ -387,7 +387,7 @@ private fun MusicSourceStep(
         ) {
             OnboardingHeader(
                 title = "Music source",
-                subtitle = "What should Sonora play?"
+                subtitle = "What should sonata play?"
             )
             Spacer(modifier = Modifier.height(12.dp))
 
@@ -544,7 +544,7 @@ private fun PermissionsStep(
         ) {
             OnboardingHeader(
                 title = "Permissions",
-                subtitle = "Sonora needs these to work."
+                subtitle = "sonata needs these to work."
             )
             Spacer(modifier = Modifier.height(12.dp))
 
@@ -617,7 +617,7 @@ private fun PermissionsStep(
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = "Sonora never deletes files without asking.",
+                    text = "sonata never deletes files without asking.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1038,7 +1038,7 @@ private fun ScanProgressStep(
         }
 
         OnboardingPrimaryButton(
-            text = "Open Sonora",
+            text = "Open sonata",
             testTag = "onboarding_enter_app",
             onClick = onFinish
         )

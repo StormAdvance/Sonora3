@@ -253,7 +253,7 @@ class MainActivity : ComponentActivity() {
                                 SonoraCrashHandler.clearPendingCrashLog(applicationContext)
                                 pendingCrashLog = null
                             },
-                            title = { Text("Sonora stopped unexpectedly") },
+                            title = { Text("sonata stopped unexpectedly") },
                             text = {
                                 Column(
                                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -387,6 +387,7 @@ fun SonoraAppShell(
     }
     val resolvedSmartTracks by viewModel.resolvedSmartPlaylistTracks.collectAsStateWithLifecycle()
     val playlistCoverTracks by viewModel.playlistCoverTracks.collectAsStateWithLifecycle()
+    val allListMemories by viewModel.allListMemories.collectAsStateWithLifecycle()
     val homeTab = remember(settings.homeTabId, settings.tabOrder, settings.visibleTabs) {
         settings.effectiveHomeTab()
     }
@@ -445,6 +446,7 @@ fun SonoraAppShell(
     var lyricsOpenRequestCounter by remember { mutableIntStateOf(0) }
     var showTourReplay by remember { mutableStateOf(false) }
     val selectionHostState = remember { SonoraSelectionHostState() }
+    val navRetapController = remember { com.example.core.ui.SonoraNavRetapController() }
     val selectionOverlaySlot = remember { mutableStateOf<(@Composable () -> Unit)?>(null) }
 
     var activeMultiValuePick by remember { mutableStateOf<MultiValuePickRequest?>(null) }
@@ -866,7 +868,8 @@ fun SonoraAppShell(
                     isRefreshing = scanStatus.isScanning,
                     onRefresh = { viewModel.refreshLibrary(userInitiated = true) }
                 ),
-                LocalSonoraSongActions provides songActionsController
+                LocalSonoraSongActions provides songActionsController,
+                com.example.core.ui.LocalSonoraNavRetapController provides navRetapController
             ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val useRail = maxWidth >= 600.dp
@@ -1012,7 +1015,7 @@ fun SonoraAppShell(
                                         },
                                         sortOption = settings.sortOptionFor(entityKey),
                                         onSetSort = viewModel::setSortForList,
-                                        listMemory = viewModel.allListMemories.collectAsStateWithLifecycle().value[entityKey],
+                                        listMemory = allListMemories[entityKey],
                                         onPlayTracksWithContext = { list, idx, ctx, startMs ->
                                             viewModel.playFromList(list, idx, contextKey = ctx, startPositionMs = startMs)
                                         },
@@ -1028,6 +1031,7 @@ fun SonoraAppShell(
                                     )
                                 }
                                 "search" -> {
+                                    val (searchScrollIdx, searchScrollOff) = remember { viewModel.getScrollPosition("search") }
                                     SearchScreen(
                                         searchState = searchState,
                                         recentSearches = recentSearches,
@@ -1045,7 +1049,10 @@ fun SonoraAppShell(
                                         modifier = Modifier.fillMaxSize(),
                                         playlists = playlists,
                                         onAddTracksToPlaylist = { plId, list -> viewModel.hub.addTracksToPlaylist(plId, list) },
-                                        onCreatePlaylistAndAdd = { name, list -> viewModel.hub.createPlaylistAndAddTracks(name, list) }
+                                        onCreatePlaylistAndAdd = { name, list -> viewModel.hub.createPlaylistAndAddTracks(name, list) },
+                                        initialScrollIndex = searchScrollIdx,
+                                        initialScrollOffset = searchScrollOff,
+                                        onSaveScroll = { idx, off -> viewModel.saveScrollPosition("search", idx, off) }
                                     )
                                 }
                                 NavTab.HOME -> {
@@ -1166,14 +1173,25 @@ fun SonoraAppShell(
                                     modifier = Modifier.statusBarsPadding()
                                 ) {
                                     visibleTabs.forEach { tab ->
-                                        val selected = !isSearchOpen && activeTab == tab && entityTarget == null && activePlaylistTarget == null
+                                        val isOnDetailOverlay = entityTarget != null || activePlaylistTarget != null
+                                        val selected = !isSearchOpen && activeTab == tab && !isOnDetailOverlay
                                         NavigationRailItem(
                                             selected = selected,
                                             onClick = {
-                                                playlistStack = emptyList()
-                                                entityStack = emptyList()
-                                                isSearchOpen = false
-                                                activeTab = tab
+                                                if (!isSearchOpen && activeTab == tab) {
+                                                    val targetKey = if (tab == NavTab.HOME) "home" else "lib_${tab.id}"
+                                                    val wasNested = isOnDetailOverlay
+                                                    if (wasNested) {
+                                                        playlistStack = emptyList()
+                                                        entityStack = emptyList()
+                                                    }
+                                                    navRetapController.requestScrollToTop(targetKey, deferIfReturning = wasNested)
+                                                } else {
+                                                    playlistStack = emptyList()
+                                                    entityStack = emptyList()
+                                                    isSearchOpen = false
+                                                    activeTab = tab
+                                                }
                                             },
                                             icon = { Icon(tab.icon(selected), contentDescription = tab.label) },
                                             label = {
@@ -1185,11 +1203,20 @@ fun SonoraAppShell(
                                         )
                                     }
                                     NavigationRailItem(
-                                        selected = isSearchOpen,
+                                        selected = isSearchOpen && entityTarget == null && activePlaylistTarget == null,
                                         onClick = {
-                                            playlistStack = emptyList()
-                                            entityStack = emptyList()
-                                            isSearchOpen = true
+                                            val isOnDetailOverlay = entityTarget != null || activePlaylistTarget != null
+                                            if (isSearchOpen && !isOnDetailOverlay) {
+                                                navRetapController.requestScrollToTop("search")
+                                            } else {
+                                                val wasNested = isOnDetailOverlay
+                                                playlistStack = emptyList()
+                                                entityStack = emptyList()
+                                                isSearchOpen = true
+                                                if (wasNested) {
+                                                    navRetapController.requestScrollToTop("search", deferIfReturning = true)
+                                                }
+                                            }
                                         },
                                         icon = { Icon(Icons.Rounded.Search, contentDescription = "Search") },
                                         label = {
@@ -1267,17 +1294,28 @@ fun SonoraAppShell(
                                                 activeTab = tab
                                             },
                                             onRetapTab = { tab ->
-                                                if (isOnDetailOverlay || isSearchOpen) {
+                                                val targetKey = if (tab == NavTab.HOME) "home" else "lib_${tab.id}"
+                                                val wasNested = isOnDetailOverlay || isSearchOpen
+                                                if (wasNested) {
                                                     playlistStack = emptyList()
                                                     entityStack = emptyList()
                                                     isSearchOpen = false
                                                     activeTab = tab
                                                 }
+                                                navRetapController.requestScrollToTop(targetKey, deferIfReturning = wasNested)
                                             },
                                             onOpenSearch = {
-                                                playlistStack = emptyList()
-                                                entityStack = emptyList()
-                                                isSearchOpen = true
+                                                if (isSearchOpen && !isOnDetailOverlay) {
+                                                    navRetapController.requestScrollToTop("search")
+                                                } else {
+                                                    val wasNested = isOnDetailOverlay
+                                                    playlistStack = emptyList()
+                                                    entityStack = emptyList()
+                                                    isSearchOpen = true
+                                                    if (wasNested) {
+                                                        navRetapController.requestScrollToTop("search", deferIfReturning = true)
+                                                    }
+                                                }
                                             },
                                             onLongPressEditTabs = { showEditTabsSheet = true }
                                         )

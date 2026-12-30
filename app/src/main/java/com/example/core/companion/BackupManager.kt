@@ -131,7 +131,7 @@ object BackupManager {
         val moodNameById = moods.associateBy({ it.id }, { it.name })
 
         JSONObject().apply {
-            put("app", "Sonora")
+            put("app", "sonata")
             put("schemaVersion", SCHEMA_VERSION)
             put("createdAtMs", System.currentTimeMillis())
             put("theme", JSONObject(theme.toJson()))
@@ -304,7 +304,8 @@ object BackupManager {
 
     fun preview(rawJson: String): BackupPreview? = runCatching {
         val o = JSONObject(rawJson)
-        if (o.optString("app") != "Sonora") return null
+        val appId = o.optString("app")
+        if (appId != "sonata" && appId != "Sonora") return null
         BackupPreview(
             schemaVersion = o.optInt("schemaVersion", 1),
             createdAtMs = o.optLong("createdAtMs", 0L),

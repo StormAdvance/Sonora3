@@ -86,11 +86,37 @@ fun SearchScreen(
     modifier: Modifier = Modifier,
     playlists: List<PlaylistSummary> = emptyList(),
     onAddTracksToPlaylist: (Long, List<TrackEntity>) -> Unit = { _, _ -> },
-    onCreatePlaylistAndAdd: (String, List<TrackEntity>) -> Unit = { _, _ -> }
+    onCreatePlaylistAndAdd: (String, List<TrackEntity>) -> Unit = { _, _ -> },
+    initialScrollIndex: Int = 0,
+    initialScrollOffset: Int = 0,
+    onSaveScroll: ((Int, Int) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val hazeState = LocalSonoraHazeState.current
-    val listState = rememberLazyListState()
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialScrollIndex,
+        initialFirstVisibleItemScrollOffset = initialScrollOffset
+    )
+    androidx.compose.runtime.DisposableEffect(listState) {
+        onDispose {
+            onSaveScroll?.invoke(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+        }
+    }
+    val retapController = com.example.core.ui.LocalSonoraNavRetapController.current
+    val reduceMotion = com.example.core.designsystem.SonoraTheme.tokens.motion.reduceMotion
+    androidx.compose.runtime.LaunchedEffect(retapController, listState, reduceMotion) {
+        if (retapController == null) return@LaunchedEffect
+        with(com.example.core.ui.SonoraNavScroll) {
+            if (retapController.consumePending("search")) {
+                listState.smoothScrollToTopSmart(reduceMotion)
+            }
+            retapController.events.collect { key ->
+                if (key == "search") {
+                    listState.smoothScrollToTopSmart(reduceMotion)
+                }
+            }
+        }
+    }
     val scope = rememberCoroutineScope()
     val fabConfig = LocalListFabConfig.current
     val personalStatesByFp = LocalPersonalStatesByFp.current

@@ -200,6 +200,23 @@ fun LibraryScreen(
         }
     }
     var activeDetail by remember { mutableStateOf<LibraryDetail?>(null) }
+    val retapController = com.example.core.ui.LocalSonoraNavRetapController.current
+    val reduceMotion = SonoraTheme.tokens.motion.reduceMotion
+    androidx.compose.runtime.LaunchedEffect(retapController, scrollKey, listState, reduceMotion) {
+        if (retapController == null) return@LaunchedEffect
+        with(com.example.core.ui.SonoraNavScroll) {
+            if (retapController.consumePending(scrollKey)) {
+                activeDetail = null
+                listState.smoothScrollToTopSmart(reduceMotion)
+            }
+            retapController.events.collect { key ->
+                if (key == scrollKey) {
+                    activeDetail = null
+                    listState.smoothScrollToTopSmart(reduceMotion)
+                }
+            }
+        }
+    }
     val scope = rememberCoroutineScope()
     val fabConfig = LocalListFabConfig.current
     val personalStatesByFp = LocalPersonalStatesByFp.current

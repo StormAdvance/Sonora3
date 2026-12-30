@@ -194,7 +194,7 @@ fun TagEditorAndHealthScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    "Safe editing mode: changes are stored in Sonora's database with full undo history. Original audio files on disk are never overwritten.",
+                                    "Safe editing mode: changes are stored in sonata's database with full undo history. Original audio files on disk are never overwritten.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = cs.onSecondaryContainer,
                                     modifier = Modifier.padding(14.dp)

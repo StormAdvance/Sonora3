@@ -1,0 +1,1619 @@
+package com.example.feature.more
+
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.BlurOn
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FontDownload
+import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Label
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.LinearScale
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.ViewCarousel
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
+import com.example.core.companion.SonoraWidgetProvider
+import com.example.core.crash.SonoraCrashHandler
+import com.example.core.designsystem.FontPresetId
+import com.example.core.designsystem.NowPlayingDesignId
+import com.example.core.designsystem.ProgressBarStyleId
+import com.example.core.designsystem.ThemeConfig
+import com.example.core.designsystem.ThemeMode
+import com.example.core.designsystem.segmentedCardShape
+import com.example.core.library.data.prefs.AudioPreferences
+import com.example.core.library.data.prefs.HeadphoneBehavior
+import com.example.core.library.data.prefs.SonoraSettings
+import com.example.core.library.sorting.ListFabConfig
+import com.example.core.library.sorting.NowPlayingInfoConfig
+import com.example.core.library.sorting.SongMetadataDisplayConfig
+import com.example.core.library.tags.MultiValueConfig
+import com.example.core.ui.AudioPermissions
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/**
+ * The 9 top-level Settings categories (Task 12).
+ * Every option across Sonora lives inside exactly one of these pages.
+ */
+enum class SettingsCategory(
+    val id: String,
+    val title: String,
+    val summary: String,
+    val icon: ImageVector
+) {
+    APPEARANCE("appearance", "Appearance", "Theme, font size, corner glow, glass, colors & tabs", Icons.Rounded.Palette),
+    NOW_PLAYING("now_playing", "Now Playing", "Designs, track info, progress bars & gestures", Icons.Rounded.PlayCircle),
+    SOUND("sound", "Sound", "Equalizer, crossfade, ReplayGain & audio engine", Icons.Rounded.GraphicEq),
+    LIBRARY("library", "Library", "Folders, refresh rules, cards, splitting & health", Icons.Rounded.LibraryMusic),
+    PLAYBACK("playback", "Playback", "Gapless, resume, headphone unplug & play count", Icons.Rounded.Tune),
+    LYRICS("lyrics", "Lyrics", "Preferred source and synced/normal style", Icons.Rounded.Lyrics),
+    NOTIFICATIONS_WIDGETS("notifications_widgets", "Notifications and widgets", "Media controls notification & home widget", Icons.Rounded.Notifications),
+    BACKUP_DATA("backup_data", "Backup and data", "Auto backup, export/restore & listening stats", Icons.Rounded.Backup),
+    ABOUT("about", "About", "App tour, version & crash reports", Icons.Rounded.Info);
+
+    companion object {
+        fun fromId(id: String): SettingsCategory? = entries.firstOrNull { it.id == id }
+    }
+}
+
+private data class SettingsSearchEntry(
+    val title: String,
+    val keywords: String,
+    val category: SettingsCategory,
+    val itemKey: String
+)
+
+private val SETTINGS_SEARCH_INDEX = listOf(
+    SettingsSearchEntry("Theme", "light dark system mode appearance", SettingsCategory.APPEARANCE, "theme"),
+    SettingsSearchEntry("Font size", "text size scale zoom 80 140 reset appearance", SettingsCategory.APPEARANCE, "font_size"),
+    SettingsSearchEntry("Corner light glow", "bulb light glow intensity size breathing night appearance", SettingsCategory.APPEARANCE, "corner_glow"),
+    SettingsSearchEntry("Glass & blur", "frosted liquid radius style appearance", SettingsCategory.APPEARANCE, "glass"),
+    SettingsSearchEntry("Colors, backgrounds & transitions", "palette vibrant expressive motion appearance", SettingsCategory.APPEARANCE, "colors"),
+    SettingsSearchEntry("Fonts", "typeface collection arabic cairo appearance", SettingsCategory.APPEARANCE, "fonts"),
+    SettingsSearchEntry("Element shapes", "cookie circle squircle preset appearance", SettingsCategory.APPEARANCE, "shapes"),
+    SettingsSearchEntry("Ambient effects", "particles density speed appearance", SettingsCategory.APPEARANCE, "ambient"),
+    SettingsSearchEntry("List action button (FAB)", "floating button shuffle play all side", SettingsCategory.APPEARANCE, "fab"),
+    SettingsSearchEntry("Edit tabs", "navigation bottom bar reorder hide show", SettingsCategory.APPEARANCE, "tabs"),
+    SettingsSearchEntry("Now Playing designs", "vinyl cassette typography expressive layout", SettingsCategory.NOW_PLAYING, "np_designs"),
+    SettingsSearchEntry("Information on Now Playing", "rows metadata alignment rating style", SettingsCategory.NOW_PLAYING, "np_info"),
+    SettingsSearchEntry("Progress bar styles", "seekbar waveform scrubber", SettingsCategory.NOW_PLAYING, "np_progress"),
+    SettingsSearchEntry("Gestures", "tap double tap swipe cover", SettingsCategory.NOW_PLAYING, "np_gestures"),
+    SettingsSearchEntry("Equalizer, transitions & audio engine", "eq crossfade dj filter usb bit-perfect replaygain speed pitch", SettingsCategory.SOUND, "audio_engine"),
+    SettingsSearchEntry("Folders & filters", "music source include exclude scanner", SettingsCategory.LIBRARY, "folders"),
+    SettingsSearchEntry("Refresh on startup", "incremental scan launch library", SettingsCategory.LIBRARY, "refresh_rules"),
+    SettingsSearchEntry("Refresh when files change", "content observer auto watch library", SettingsCategory.LIBRARY, "refresh_rules"),
+    SettingsSearchEntry("Song card info & tags", "badges beside under title metadata", SettingsCategory.LIBRARY, "card_info"),
+    SettingsSearchEntry("Multi-value splitting", "separators exceptions artists genres", SettingsCategory.LIBRARY, "multi_value"),
+    SettingsSearchEntry("Hide recordings & voice notes", "call logs recorder filter", SettingsCategory.LIBRARY, "filters"),
+    SettingsSearchEntry("Hide short clips", "minimum duration seconds filter", SettingsCategory.LIBRARY, "filters"),
+    SettingsSearchEntry("Hidden songs", "restore unhide library", SettingsCategory.LIBRARY, "hidden_songs"),
+    SettingsSearchEntry("Rescan library", "refresh check storage added removed", SettingsCategory.LIBRARY, "rescan"),
+    SettingsSearchEntry("Library health & duplicates", "compare duplicate copies tags", SettingsCategory.LIBRARY, "duplicates"),
+    SettingsSearchEntry("Gapless playback", "seamless transition album tracks", SettingsCategory.PLAYBACK, "playback_toggles"),
+    SettingsSearchEntry("Resume queue on restart", "restore last track position", SettingsCategory.PLAYBACK, "playback_toggles"),
+    SettingsSearchEntry("Headphone unplug", "pause keep playing bluetooth", SettingsCategory.PLAYBACK, "headphone"),
+    SettingsSearchEntry("Listen threshold", "count play seconds percent", SettingsCategory.PLAYBACK, "listen_threshold"),
+    SettingsSearchEntry("Preferred lyrics source", "lrc embedded tags", SettingsCategory.LYRICS, "lyrics_source"),
+    SettingsSearchEntry("Preferred lyrics style", "synced normal plain", SettingsCategory.LYRICS, "lyrics_style"),
+    SettingsSearchEntry("Playback notifications", "system notification permission controls", SettingsCategory.NOTIFICATIONS_WIDGETS, "notifications"),
+    SettingsSearchEntry("Home screen widget", "pin widget launcher controls", SettingsCategory.NOTIFICATIONS_WIDGETS, "widget"),
+    SettingsSearchEntry("Backup folder", "saf automatic daily", SettingsCategory.BACKUP_DATA, "backup_folder"),
+    SettingsSearchEntry("Automatic daily backup", "schedule newest 5", SettingsCategory.BACKUP_DATA, "auto_backup"),
+    SettingsSearchEntry("Back up now", "export json manual", SettingsCategory.BACKUP_DATA, "backup_now"),
+    SettingsSearchEntry("Restore from backup", "import json tags moods ratings", SettingsCategory.BACKUP_DATA, "restore_backup"),
+    SettingsSearchEntry("Listening stats & backup", "recap cards heatmaps export", SettingsCategory.BACKUP_DATA, "stats_backup"),
+    SettingsSearchEntry("Replay app tour", "onboarding walkthrough guide", SettingsCategory.ABOUT, "tour"),
+    SettingsSearchEntry("About Sonora", "version crash report offline", SettingsCategory.ABOUT, "about")
+)
+
+/**
+ * Task 12 redesigned Settings screen:
+ * - Main page shows ONLY the 9 large category buttons (+ search box).
+ * - Rotation-safe back stack preserves exact previous page & scroll position.
+ * - Every existing and newly added option appears exactly once.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    settings: SonoraSettings,
+    onSetThemeMode: (ThemeMode) -> Unit,
+    onSetParticlesEnabled: (Boolean) -> Unit,
+    onSetHideRecordings: (Boolean) -> Unit,
+    onSetHideShortClips: (Boolean) -> Unit,
+    onSetGaplessEnabled: (Boolean) -> Unit,
+    onSetResumeOnRestart: (Boolean) -> Unit,
+    onSetHeadphoneBehavior: (HeadphoneBehavior) -> Unit,
+    onRescanLibrary: () -> Unit,
+    onOpenFolders: () -> Unit,
+    onOpenAudioEngine: () -> Unit,
+    onOpenEditTabs: () -> Unit,
+    onOpenAbout: () -> Unit,
+    onBack: () -> Unit,
+    onUpdateThemeConfig: ((ThemeConfig) -> ThemeConfig) -> Unit = {},
+    onUpdateMultiValueConfig: (MultiValueConfig) -> Unit = {},
+    onUpdateSongMetadataDisplay: (SongMetadataDisplayConfig) -> Unit = {},
+    backupStatusMessage: String? = null,
+    onSelectBackupFolder: (String) -> Unit = {},
+    onSetAutoBackupEnabled: (Boolean) -> Unit = {},
+    onRunBackupNow: () -> Unit = {},
+    onRestoreBackupUri: (Uri) -> Unit = {},
+    onUpdateAudioPreferences: ((AudioPreferences) -> AudioPreferences) -> Unit = {},
+    onSetPreferLrcOverEmbedded: (Boolean) -> Unit = {},
+    onSetPreferSyncedLyrics: (Boolean) -> Unit = {},
+    onReplayTour: () -> Unit = {},
+    onUpdateNowPlayingInfoConfig: (NowPlayingInfoConfig) -> Unit = {},
+    onUpdateListFabConfig: (ListFabConfig) -> Unit = {},
+    onOpenStatsBackup: () -> Unit = {},
+    onOpenDuplicates: () -> Unit = {},
+    onSetRefreshOnStartup: (Boolean) -> Unit = {},
+    onSetRefreshOnFileChange: (Boolean) -> Unit = {},
+    onSetFontScalePercent: (Int) -> Unit = {},
+    onSetGlowEnabled: (Boolean) -> Unit = {},
+    onSetGlowIntensity: (Float) -> Unit = {},
+    onSetGlowSize: (Float) -> Unit = {},
+    onSetGlowBreathing: (Boolean) -> Unit = {},
+    onSetGlowWarmNightLight: (Boolean) -> Unit = {},
+    onUnhideAllTracks: () -> Unit = {}
+) {
+    // Rotation-safe back stack: ["root"] or ["root", "appearance"], etc.
+    var pageStack by rememberSaveable(
+        stateSaver = listSaver<List<String>, String>(
+            save = { it },
+            restore = { saved -> if (saved.isEmpty()) listOf("root") else saved }
+        )
+    ) { mutableStateOf(listOf("root")) }
+
+    val currentPageId = pageStack.lastOrNull() ?: "root"
+    val currentCategory = SettingsCategory.fromId(currentPageId)
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var highlightKey by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // Remember scroll index & offset per page across navigation and rotation.
+    val scrollPositions = rememberSaveable(
+        stateSaver = listSaver<MutableMap<String, String>, String>(
+            save = { map -> map.entries.map { "${it.key}:${it.value}" } },
+            restore = { list ->
+                mutableStateMapOf<String, String>().apply {
+                    list.forEach { entry ->
+                        val k = entry.substringBefore(':')
+                        val v = entry.substringAfter(':', "0,0")
+                        if (k.isNotBlank()) put(k, v)
+                    }
+                }
+            }
+        )
+    ) { mutableStateOf(mutableStateMapOf()) }
+
+    val pushCategory: (SettingsCategory, String?) -> Unit = { cat, targetKey ->
+        highlightKey = targetKey
+        if (pageStack.lastOrNull() != cat.id) {
+            pageStack = pageStack + cat.id
+        }
+    }
+    val popPage: () -> Unit = {
+        highlightKey = null
+        if (pageStack.size > 1) {
+            pageStack = pageStack.dropLast(1)
+        } else {
+            onBack()
+        }
+    }
+
+    // Only Back on the main Settings page leaves Settings.
+    BackHandler(onBack = popPage)
+
+    val context = LocalContext.current
+    val hasCrashLog = remember { SonoraCrashHandler.readPendingCrashLog(context) != null }
+    var showGlassSheet by remember { mutableStateOf(false) }
+    var showColorsSheet by remember { mutableStateOf(false) }
+    var showFontsSheet by remember { mutableStateOf(false) }
+    var showShapesSheet by remember { mutableStateOf(false) }
+    var showNowPlayingSheet by remember { mutableStateOf(false) }
+    var showNowPlayingInfoSheet by remember { mutableStateOf(false) }
+    var showListFabSheet by remember { mutableStateOf(false) }
+    var showAmbientSheet by remember { mutableStateOf(false) }
+    var showProgressBarsSheet by remember { mutableStateOf(false) }
+    var showGesturesSheet by remember { mutableStateOf(false) }
+    var showMultiValueSheet by remember { mutableStateOf(false) }
+    var showSongMetadataSheet by remember { mutableStateOf(false) }
+
+    val backupFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+            onSelectBackupFolder(uri.toString())
+        }
+    }
+    val restoreFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) onRestoreBackupUri(uri)
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = currentCategory?.title ?: "Settings",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = popPage, modifier = Modifier.testTag("settings_back_button")) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            AnimatedContent(
+                targetState = currentPageId,
+                transitionSpec = {
+                    val forward = targetState != "root" && initialState == "root"
+                    if (forward) {
+                        (fadeIn() + slideInHorizontally { it / 8 }) togetherWith (fadeOut() + slideOutHorizontally { -it / 10 })
+                    } else {
+                        (fadeIn() + slideInHorizontally { -it / 10 }) togetherWith (fadeOut() + slideOutHorizontally { it / 8 })
+                    }
+                },
+                label = "settings_page_transition"
+            ) { pageId ->
+                val savedPos = scrollPositions.value[pageId] ?: "0,0"
+                val initialIndex = savedPos.substringBefore(',').toIntOrNull() ?: 0
+                val initialOffset = savedPos.substringAfter(',', "0").toIntOrNull() ?: 0
+                val listState: LazyListState = rememberLazyListState(initialIndex, initialOffset)
+
+                LaunchedEffect(pageId, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) {
+                    scrollPositions.value[pageId] = "${listState.firstVisibleItemIndex},${listState.firstVisibleItemScrollOffset}"
+                }
+
+                when (SettingsCategory.fromId(pageId)) {
+                    null -> SettingsMainPage(
+                        listState = listState,
+                        searchQuery = searchQuery,
+                        onSearchQueryChange = { searchQuery = it },
+                        onOpenCategory = { cat -> pushCategory(cat, null) },
+                        onJumpToResult = { entry ->
+                            searchQuery = ""
+                            pushCategory(entry.category, entry.itemKey)
+                        }
+                    )
+
+                    SettingsCategory.APPEARANCE -> AppearanceSettingsPage(
+                        listState = listState,
+                        settings = settings,
+                        highlightKey = highlightKey,
+                        onSetThemeMode = onSetThemeMode,
+                        onSetFontScalePercent = onSetFontScalePercent,
+                        onSetGlowEnabled = onSetGlowEnabled,
+                        onSetGlowIntensity = onSetGlowIntensity,
+                        onSetGlowSize = onSetGlowSize,
+                        onSetGlowBreathing = onSetGlowBreathing,
+                        onSetGlowWarmNightLight = onSetGlowWarmNightLight,
+                        onOpenGlass = { showGlassSheet = true },
+                        onOpenColors = { showColorsSheet = true },
+                        onOpenFonts = { showFontsSheet = true },
+                        onOpenShapes = { showShapesSheet = true },
+                        onOpenAmbient = { showAmbientSheet = true },
+                        onOpenListFab = { showListFabSheet = true },
+                        onOpenEditTabs = onOpenEditTabs
+                    )
+
+                    SettingsCategory.NOW_PLAYING -> NowPlayingSettingsPage(
+                        listState = listState,
+                        settings = settings,
+                        onOpenDesigns = { showNowPlayingSheet = true },
+                        onOpenInfo = { showNowPlayingInfoSheet = true },
+                        onOpenProgressBars = { showProgressBarsSheet = true },
+                        onOpenGestures = { showGesturesSheet = true }
+                    )
+
+                    SettingsCategory.SOUND -> SoundSettingsPage(
+                        listState = listState,
+                        onOpenAudioEngine = onOpenAudioEngine
+                    )
+
+                    SettingsCategory.LIBRARY -> LibrarySettingsPage(
+                        listState = listState,
+                        settings = settings,
+                        onOpenFolders = onOpenFolders,
+                        onOpenCardInfo = { showSongMetadataSheet = true },
+                        onOpenMultiValue = { showMultiValueSheet = true },
+                        onSetRefreshOnStartup = onSetRefreshOnStartup,
+                        onSetRefreshOnFileChange = onSetRefreshOnFileChange,
+                        onSetHideRecordings = onSetHideRecordings,
+                        onSetHideShortClips = onSetHideShortClips,
+                        onUnhideAllTracks = onUnhideAllTracks,
+                        onRescanLibrary = onRescanLibrary,
+                        onOpenDuplicates = onOpenDuplicates
+                    )
+
+                    SettingsCategory.PLAYBACK -> PlaybackSettingsPage(
+                        listState = listState,
+                        settings = settings,
+                        onSetGaplessEnabled = onSetGaplessEnabled,
+                        onSetResumeOnRestart = onSetResumeOnRestart,
+                        onSetHeadphoneBehavior = onSetHeadphoneBehavior,
+                        onUpdateAudioPreferences = onUpdateAudioPreferences
+                    )
+
+                    SettingsCategory.LYRICS -> LyricsSettingsPage(
+                        listState = listState,
+                        settings = settings,
+                        onSetPreferLrcOverEmbedded = onSetPreferLrcOverEmbedded,
+                        onSetPreferSyncedLyrics = onSetPreferSyncedLyrics
+                    )
+
+                    SettingsCategory.NOTIFICATIONS_WIDGETS -> NotificationsWidgetsSettingsPage(
+                        listState = listState
+                    )
+
+                    SettingsCategory.BACKUP_DATA -> BackupDataSettingsPage(
+                        listState = listState,
+                        settings = settings,
+                        backupStatusMessage = backupStatusMessage,
+                        onPickFolder = { backupFolderLauncher.launch(null) },
+                        onSetAutoBackupEnabled = onSetAutoBackupEnabled,
+                        onRunBackupNow = {
+                            if (settings.backupFolderTreeUri.isBlank()) backupFolderLauncher.launch(null)
+                            else onRunBackupNow()
+                        },
+                        onRestoreBackup = { restoreFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        onOpenStatsBackup = onOpenStatsBackup
+                    )
+
+                    SettingsCategory.ABOUT -> AboutSettingsPage(
+                        listState = listState,
+                        hasCrashLog = hasCrashLog,
+                        onReplayTour = onReplayTour,
+                        onOpenAbout = onOpenAbout
+                    )
+                }
+            }
+        }
+    }
+
+    if (showGlassSheet) {
+        GlassStudioSheet(
+            current = settings.themeConfig.glass,
+            onUpdate = { g -> onUpdateThemeConfig { it.copy(glass = g) } },
+            onDismiss = { showGlassSheet = false }
+        )
+    }
+    if (showColorsSheet) {
+        ColorsAndMotionStudioSheet(
+            config = settings.themeConfig,
+            onUpdate = onUpdateThemeConfig,
+            onDismiss = { showColorsSheet = false }
+        )
+    }
+    if (showFontsSheet) {
+        FontsStudioSheet(
+            current = settings.themeConfig.fontPreset,
+            onSelect = { f -> onUpdateThemeConfig { it.copy(fontPreset = f) } },
+            onDismiss = { showFontsSheet = false }
+        )
+    }
+    if (showShapesSheet) {
+        ShapesStudioSheet(
+            current = settings.themeConfig.shapes,
+            onUpdate = { s -> onUpdateThemeConfig { it.copy(shapes = s) } },
+            onDismiss = { showShapesSheet = false }
+        )
+    }
+    if (showNowPlayingSheet) {
+        NowPlayingDesignsSheet(
+            current = settings.themeConfig.nowPlayingDesign,
+            onSelect = { d -> onUpdateThemeConfig { it.copy(nowPlayingDesign = d) } },
+            onDismiss = { showNowPlayingSheet = false }
+        )
+    }
+    if (showAmbientSheet) {
+        AmbientEffectsStudioSheet(
+            enabled = settings.particlesEnabled,
+            config = settings.themeConfig,
+            onToggleEnabled = onSetParticlesEnabled,
+            onUpdate = onUpdateThemeConfig,
+            onDismiss = { showAmbientSheet = false }
+        )
+    }
+    if (showProgressBarsSheet) {
+        ProgressBarStylesSheet(
+            current = settings.themeConfig.progressBarStyle,
+            onSelect = { style -> onUpdateThemeConfig { it.copy(progressBarStyle = style) } },
+            onDismiss = { showProgressBarsSheet = false }
+        )
+    }
+    if (showGesturesSheet) {
+        GesturesSettingsSheet(
+            current = settings.themeConfig.gestures,
+            onUpdate = { g -> onUpdateThemeConfig { it.copy(gestures = g) } },
+            onDismiss = { showGesturesSheet = false }
+        )
+    }
+    if (showMultiValueSheet) {
+        MultiValueSplittingSheet(
+            config = settings.multiValueConfig,
+            onUpdate = onUpdateMultiValueConfig,
+            onRescan = onRescanLibrary,
+            onDismiss = { showMultiValueSheet = false }
+        )
+    }
+    if (showSongMetadataSheet) {
+        SongMetadataStudioSheet(
+            config = settings.songMetadataDisplay,
+            onUpdateConfig = onUpdateSongMetadataDisplay,
+            onDismiss = { showSongMetadataSheet = false }
+        )
+    }
+    if (showNowPlayingInfoSheet) {
+        NowPlayingInfoSettingsSheet(
+            config = settings.nowPlayingInfoConfig,
+            onUpdateConfig = onUpdateNowPlayingInfoConfig,
+            onDismiss = { showNowPlayingInfoSheet = false }
+        )
+    }
+    if (showListFabSheet) {
+        ListFabSettingsSheet(
+            config = settings.listFabConfig,
+            onUpdateConfig = onUpdateListFabConfig,
+            onDismiss = { showListFabSheet = false }
+        )
+    }
+}
+
+@Composable
+private fun SettingsMainPage(
+    listState: LazyListState,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onOpenCategory: (SettingsCategory) -> Unit,
+    onJumpToResult: (SettingsSearchEntry) -> Unit
+) {
+    val q = searchQuery.trim().lowercase(Locale.getDefault())
+    val matches = remember(q) {
+        if (q.isEmpty()) emptyList()
+        else SETTINGS_SEARCH_INDEX.filter {
+            it.title.lowercase(Locale.getDefault()).contains(q) ||
+                it.keywords.contains(q) ||
+                it.category.title.lowercase(Locale.getDefault()).contains(q)
+        }
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 680.dp)
+            .testTag("settings_main_list"),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item(key = "settings_search_bar") {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                placeholder = { Text("Search settings") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchQueryChange("") }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .testTag("settings_search_input")
+            )
+        }
+
+        if (q.isNotEmpty()) {
+            if (matches.isEmpty()) {
+                item(key = "search_empty") {
+                    Text(
+                        text = "No matching settings",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            } else {
+                items(matches.size, key = { idx -> "sr_${matches[idx].category.id}_${matches[idx].itemKey}_${matches[idx].title}" }) { idx ->
+                    val entry = matches[idx]
+                    SettingsActionRow(
+                        title = entry.title,
+                        subtitle = entry.category.title,
+                        icon = entry.category.icon,
+                        index = idx,
+                        count = matches.size,
+                        onClick = { onJumpToResult(entry) },
+                        testTag = "settings_search_result_$idx"
+                    )
+                }
+            }
+        } else {
+            items(SettingsCategory.entries.size, key = { idx -> "cat_${SettingsCategory.entries[idx].id}" }) { idx ->
+                val cat = SettingsCategory.entries[idx]
+                Surface(
+                    shape = segmentedCardShape(idx, SettingsCategory.entries.size, outerCorner = 26.dp, innerCorner = 10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    onClick = { onOpenCategory(cat) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_cat_${cat.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(46.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = cat.icon,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = cat.title,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = cat.summary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppearanceSettingsPage(
+    listState: LazyListState,
+    settings: SonoraSettings,
+    highlightKey: String?,
+    onSetThemeMode: (ThemeMode) -> Unit,
+    onSetFontScalePercent: (Int) -> Unit,
+    onSetGlowEnabled: (Boolean) -> Unit,
+    onSetGlowIntensity: (Float) -> Unit,
+    onSetGlowSize: (Float) -> Unit,
+    onSetGlowBreathing: (Boolean) -> Unit,
+    onSetGlowWarmNightLight: (Boolean) -> Unit,
+    onOpenGlass: () -> Unit,
+    onOpenColors: () -> Unit,
+    onOpenFonts: () -> Unit,
+    onOpenShapes: () -> Unit,
+    onOpenAmbient: () -> Unit,
+    onOpenListFab: () -> Unit,
+    onOpenEditTabs: () -> Unit
+) {
+    val tc = settings.themeConfig
+    var draftFontPercent by remember(settings.fontScalePercent) {
+        mutableFloatStateOf(settings.fontScalePercent.toFloat())
+    }
+    var draftGlowIntensity by remember(settings.glowIntensity) {
+        mutableFloatStateOf(settings.glowIntensity)
+    }
+    var draftGlowSize by remember(settings.glowSize) {
+        mutableFloatStateOf(settings.glowSize)
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize().widthIn(max = 680.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        item(key = "theme_font") {
+            SettingsSection("Theme & text size") {
+                Surface(
+                    shape = segmentedCardShape(0, 2, outerCorner = 24.dp, innerCorner = 8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Theme", style = MaterialTheme.typography.titleMedium)
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            val modes = listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK)
+                            modes.forEachIndexed { idx, mode ->
+                                SegmentedButton(
+                                    selected = settings.themeMode == mode,
+                                    onClick = { onSetThemeMode(mode) },
+                                    shape = SegmentedButtonDefaults.itemShape(idx, modes.size),
+                                    label = { Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    modifier = Modifier.testTag("settings_theme_${mode.id}")
+                                )
+                            }
+                        }
+                    }
+                }
+                // Task 6: Font size 80%–140% in 5% steps, live preview, Reset, save on release.
+                Surface(
+                    shape = segmentedCardShape(1, 2, outerCorner = 24.dp, innerCorner = 8.dp),
+                    color = if (highlightKey == "font_size") MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val snapped = ((draftFontPercent / 5f).roundToInt() * 5).coerceIn(80, 140)
+                    val previewScale = snapped / 100f
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.FormatSize, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Text("Font size ($snapped%)", style = MaterialTheme.typography.titleMedium)
+                            }
+                            TextButton(
+                                onClick = {
+                                    draftFontPercent = 100f
+                                    onSetFontScalePercent(100)
+                                },
+                                modifier = Modifier.testTag("settings_font_scale_reset")
+                            ) { Text("Reset") }
+                        }
+                        Slider(
+                            value = draftFontPercent,
+                            onValueChange = { draftFontPercent = it },
+                            onValueChangeFinished = { onSetFontScalePercent(snapped) },
+                            valueRange = 80f..140f,
+                            steps = 11,
+                            modifier = Modifier.testTag("settings_font_scale_slider")
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = "Live preview · Midnight Echoes",
+                                    fontSize = (16f * previewScale).sp,
+                                    lineHeight = (22f * previewScale).sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Layered on top of your system font size.",
+                                    fontSize = (13f * previewScale).sp,
+                                    lineHeight = (18f * previewScale).sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "corner_glow") {
+            SettingsSection("Corner light glow") {
+                SettingsSwitchRow(
+                    title = "Top-left light glow",
+                    subtitle = "Soft unseen bulb light tinted by the playing song",
+                    checked = settings.glowEnabled,
+                    onCheckedChange = onSetGlowEnabled,
+                    index = 0,
+                    count = 5,
+                    testTag = "settings_glow_enabled"
+                )
+                Surface(
+                    shape = segmentedCardShape(1, 5, outerCorner = 24.dp, innerCorner = 8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Intensity (${(draftGlowIntensity * 100).roundToInt()}%)", style = MaterialTheme.typography.titleMedium)
+                        Slider(
+                            value = draftGlowIntensity,
+                            onValueChange = { draftGlowIntensity = it },
+                            onValueChangeFinished = { onSetGlowIntensity(draftGlowIntensity) },
+                            valueRange = 0.2f..1.4f,
+                            enabled = settings.glowEnabled,
+                            modifier = Modifier.testTag("settings_glow_intensity")
+                        )
+                    }
+                }
+                Surface(
+                    shape = segmentedCardShape(2, 5, outerCorner = 24.dp, innerCorner = 8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Size (${(draftGlowSize * 100).roundToInt()}%)", style = MaterialTheme.typography.titleMedium)
+                        Slider(
+                            value = draftGlowSize,
+                            onValueChange = { draftGlowSize = it },
+                            onValueChangeFinished = { onSetGlowSize(draftGlowSize) },
+                            valueRange = 0.6f..1.6f,
+                            enabled = settings.glowEnabled,
+                            modifier = Modifier.testTag("settings_glow_size")
+                        )
+                    }
+                }
+                SettingsSwitchRow(
+                    title = "Gentle breathing",
+                    subtitle = "Slow ±3% pulse while music is playing",
+                    checked = settings.glowBreathing,
+                    onCheckedChange = onSetGlowBreathing,
+                    index = 3,
+                    count = 5,
+                    testTag = "settings_glow_breathing"
+                )
+                SettingsSwitchRow(
+                    title = "Warmer night light",
+                    subtitle = "Shift the corner light slightly warmer after dark",
+                    checked = settings.glowWarmNightLight,
+                    onCheckedChange = onSetGlowWarmNightLight,
+                    index = 4,
+                    count = 5,
+                    testTag = "settings_glow_warm"
+                )
+            }
+        }
+
+        item(key = "style_studio") {
+            SettingsSection("Style & layout") {
+                SettingsActionRow(
+                    title = "Glass & blur",
+                    subtitle = "${tc.glass.style.label} • ${tc.glass.radiusDp.toInt()}dp radius",
+                    icon = Icons.Rounded.BlurOn,
+                    index = 0,
+                    count = 7,
+                    onClick = onOpenGlass,
+                    testTag = "settings_glass_row"
+                )
+                SettingsActionRow(
+                    title = "Colors, backgrounds & transitions",
+                    subtitle = "${tc.paletteChoice.label} • ${tc.backgroundStyle.label} • ${tc.trackTransition.label}",
+                    icon = Icons.Rounded.Palette,
+                    index = 1,
+                    count = 7,
+                    onClick = onOpenColors,
+                    testTag = "settings_colors_row"
+                )
+                SettingsActionRow(
+                    title = "Fonts (${FontPresetId.entries.size} collections)",
+                    subtitle = "${tc.fontPreset.label} + Cairo Arabic",
+                    icon = Icons.Rounded.FontDownload,
+                    index = 2,
+                    count = 7,
+                    onClick = onOpenFonts,
+                    testTag = "settings_fonts_row"
+                )
+                SettingsActionRow(
+                    title = "Element shapes",
+                    subtitle = "${tc.shapes.preset.label} • 24 shapes · 10 mixed presets",
+                    icon = Icons.Rounded.AutoAwesome,
+                    index = 3,
+                    count = 7,
+                    onClick = onOpenShapes,
+                    testTag = "settings_shapes_row"
+                )
+                SettingsActionRow(
+                    title = "Ambient effects (14)",
+                    subtitle = if (settings.particlesEnabled) {
+                        "${tc.ambientEffect.label} • ${(tc.ambientDensity * 100).toInt()}% density • ${"%.1f".format(tc.ambientSpeed)}×"
+                    } else "Off • Tap to preview & enable",
+                    icon = Icons.Rounded.Lightbulb,
+                    index = 4,
+                    count = 7,
+                    onClick = onOpenAmbient,
+                    testTag = "settings_ambient_effects_row"
+                )
+                SettingsActionRow(
+                    title = "List action button (FAB)",
+                    subtitle = if (settings.listFabConfig.visible) "${settings.listFabConfig.defaultAction.label} • ${settings.listFabConfig.side.label}" else "Hidden",
+                    icon = Icons.Rounded.TouchApp,
+                    index = 5,
+                    count = 7,
+                    onClick = onOpenListFab,
+                    testTag = "settings_list_fab_row"
+                )
+                SettingsActionRow(
+                    title = "Edit tabs",
+                    subtitle = "Reorder and show or hide bottom bar tabs",
+                    icon = Icons.Rounded.ViewCarousel,
+                    index = 6,
+                    count = 7,
+                    onClick = onOpenEditTabs,
+                    testTag = "settings_edit_tabs_row"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingSettingsPage(
+    listState: LazyListState,
+    settings: SonoraSettings,
+    onOpenDesigns: () -> Unit,
+    onOpenInfo: () -> Unit,
+    onOpenProgressBars: () -> Unit,
+    onOpenGestures: () -> Unit
+) {
+    val tc = settings.themeConfig
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize().widthIn(max = 680.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        item(key = "np_group") {
+            SettingsSection("Player look & controls") {
+                SettingsActionRow(
+                    title = "Now Playing designs (${NowPlayingDesignId.entries.size})",
+                    subtitle = tc.nowPlayingDesign.label,
+                    icon = Icons.Rounded.PlayCircle,
+                    index = 0,
+                    count = 4,
+                    onClick = onOpenDesigns,
+                    testTag = "settings_np_design_row"
+                )
+                SettingsActionRow(
+                    title = "Information on Now Playing",
+                    subtitle = "${settings.nowPlayingInfoConfig.rows.count { it.visible }} fields • ${settings.nowPlayingInfoConfig.alignment.label} • ${settings.nowPlayingInfoConfig.ratingStyle.label}",
+                    icon = Icons.Rounded.Info,
+                    index = 1,
+                    count = 4,
+                    onClick = onOpenInfo,
+                    testTag = "settings_np_info_row"
+                )
+                SettingsActionRow(
+                    title = "Progress bar styles (${ProgressBarStyleId.entries.size})",
+                    subtitle = "${tc.progressBarStyle.label} • Applies to all Now Playing designs",
+                    icon = Icons.Rounded.LinearScale,
+                    index = 2,
+                    count = 4,
+                    onClick = onOpenProgressBars,
+                    testTag = "settings_progress_bars_row"
+                )
+                SettingsActionRow(
+                    title = "Gestures",
+                    subtitle = "Tap: ${tc.gestures.singleTap.label} • Double: ${tc.gestures.doubleTap.label}",
+                    icon = Icons.Rounded.TouchApp,
+                    index = 3,
+                    count = 4,
+                    onClick = onOpenGestures,
+                    testTag = "settings_gestures_row"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SoundSettingsPage(
+    listState: LazyListState,
+    onOpenAudioEngine: () -> Unit
+) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize().widthIn(max = 680.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        item(key = "sound_group") {
+            SettingsSection("Audio processing") {
+                SettingsActionRow(
+                    title = "Equalizer, transitions & audio engine",
+                    subtitle = "EQ, crossfade, DJ filter fade, ReplayGain, USB & speed",
+                    icon = Icons.Rounded.GraphicEq,
+                    index = 0,
+                    count = 1,
+                    onClick = onOpenAudioEngine,
+                    testTag = "settings_audio_engine_row"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibrarySettingsPage(
+    listState: LazyListState,
+    settings: SonoraSettings,
+    onOpenFolders: () -> Unit,
+    onOpenCardInfo: () -> Unit,
+    onOpenMultiValue: () -> Unit,
+    onSetRefreshOnStartup: (Boolean) -> Unit,
+    onSetRefreshOnFileChange: (Boolean) -> Unit,
+    onSetHideRecordings: (Boolean) -> Unit,
+    onSetHideShortClips: (Boolean) -> Unit,
+    onUnhideAllTracks: () -> Unit,
+    onRescanLibrary: () -> Unit,
+    onOpenDuplicates: () -> Unit
+) {
+    val hiddenCount = settings.hiddenTrackFingerprints.size
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize().widthIn(max = 680.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        item(key = "lib_refresh") {
+            SettingsSection("Refresh") {
+                SettingsSwitchRow(
+                    title = "Refresh on startup",
+                    subtitle = "Run an incremental check after the first frame",
+                    checked = settings.refreshOnStartup,
+                    onCheckedChange = onSetRefreshOnStartup,
+                    index = 0,
+                    count = 3,
+                    testTag = "settings_refresh_startup"
+                )
+                SettingsSwitchRow(
+                    title = "Refresh when files change",
+                    subtitle = "Watch MediaStore (3s debounce) and chosen folders on resume",
+                    checked = settings.refreshOnFileChange,
+                    onCheckedChange = onSetRefreshOnFileChange,
+                    index = 1,
+                    count = 3,
+                    testTag = "settings_refresh_file_change"
+                )
+                SettingsActionRow(
+                    title = "Rescan library",
+                    subtitle = "Check device storage for added or removed tracks",
+                    icon = Icons.Rounded.Refresh,
+                    index = 2,
+                    count = 3,
+                    onClick = onRescanLibrary,
+                    testTag = "settings_rescan_row"
+                )
+            }
+        }
+        item(key = "lib_sources") {
+            val count = if (hiddenCount > 0) 6 else 5
+            SettingsSection("Folders, filters & metadata") {
+                SettingsActionRow(
+                    title = "Folders & filters",
+                    subtitle = "${settings.scanSettings.folderMode.label} • ${settings.scanSettings.selectedFolders.size} selected",
+                    icon = Icons.Rounded.Folder,
+                    index = 0,
+                    count = count,
+                    onClick = onOpenFolders,
+                    testTag = "settings_folders_row"
+                )
+                SettingsActionRow(
+                    title = "Song card info & tags",
+                    subtitle = "${settings.songMetadataDisplay.nextToTitle.size} beside title • ${settings.songMetadataDisplay.underTitle.size} under title",
+                    icon = Icons.Rounded.Label,
+                    index = 1,
+                    count = count,
+                    onClick = onOpenCardInfo,
+                    testTag = "settings_song_metadata_row"
+                )
+                SettingsActionRow(
+                    title = "Multi-value splitting",
+                    subtitle = if (settings.multiValueConfig.enabled) "${settings.multiValueConfig.separators.size} separators • ${settings.multiValueConfig.exceptions.size} exceptions" else "Disabled",
+                    icon = Icons.Rounded.Tune,
+                    index = 2,
+                    count = count,
+                    onClick = onOpenMultiValue,
+                    testTag = "settings_multivalue_row"
+                )
+                SettingsSwitchRow(
+                    title = "Hide recordings & voice notes",
+                    subtitle = "Skip call logs and voice recorder folders",
+                    checked = settings.scanSettings.hideRecordings,
+                    onCheckedChange = onSetHideRecordings,
+                    index = 3,
+                    count = count
+                )
+                SettingsSwitchRow(
+                    title = "Hide short clips",
+                    subtitle = "Ignore clips shorter than ${settings.scanSettings.minDurationSeconds}s",
+                    checked = settings.scanSettings.hideShortClips,
+                    onCheckedChange = onSetHideShortClips,
+                    index = 4,
+                    count = count
+                )
+                if (hiddenCount > 0) {
+                    SettingsActionRow(
+                        title = "Restore hidden songs ($hiddenCount)",
+                        subtitle = "Show songs previously hidden from the library",
+                        icon = Icons.Rounded.VisibilityOff,
+                        index = 5,
+                        count = count,
+                        onClick = onUnhideAllTracks,
+                        testTag = "settings_restore_hidden_row"
+                    )
+                }
+            }
+        }
+        item(key = "lib_health") {
+            SettingsSection("Maintenance") {
+                SettingsActionRow(
+                    title = "Library health & duplicates",
+                    subtitle = "Compare duplicate copies side-by-side safely",
+                    icon = Icons.Rounded.Tune,
+                    index = 0,
+                    count = 1,
+                    onClick = onOpenDuplicates,
+                    testTag = "settings_duplicates_row"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaybackSettingsPage(
+    listState: LazyListState,
+    settings: SonoraSettings,
+    onSetGaplessEnabled: (Boolean) -> Unit,
+    onSetResumeOnRestart: (Boolean) -> Unit,
+    onSetHeadphoneBehavior: (HeadphoneBehavior) -> Unit,
+    onUpdateAudioPreferences: ((AudioPreferences) -> AudioPreferences) -> Unit
+) {
+    val ap = settings.audioPreferences
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize().widthIn(max = 680.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        item(key = "playback_group") {
+            SettingsSection("Queue & behavior") {
+                SettingsSwitchRow(
+                    title = "Gapless playback",
+                    subtitle = "Seamless transitions between album tracks",
+                    checked = ap.gaplessEnabled,
+                    onCheckedChange = onSetGaplessEnabled,
+                    index = 0,
+                    count = 4
+                )
+                SettingsSwitchRow(
+                    title = "Resume queue on restart",
+                    subtitle = "Restore last track and playback position",
+                    checked = ap.resumeOnRestart,
+                    onCheckedChange = onSetResumeOnRestart,
+                    index = 1,
+                    count = 4
+                )
+                Surface(
+                    shape = segmentedCardShape(2, 4, outerCorner = 24.dp, innerCorner = 8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Headphone unplug", style = MaterialTheme.typography.titleMedium)
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            HeadphoneBehavior.entries.forEachIndexed { idx, behavior ->
+                                SegmentedButton(
+                                    selected = ap.headphoneBehavior == behavior,
+                                    onClick = { onSetHeadphoneBehavior(behavior) },
+                                    shape = SegmentedButtonDefaults.itemShape(idx, HeadphoneBehavior.entries.size),
+                                    label = { Text(if (behavior == HeadphoneBehavior.PAUSE_ON_UNPLUG) "Pause" else "Keep playing", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                )
+                            }
+                        }
+                    }
+                }
+                Surface(
+                    shape = segmentedCardShape(3, 4, outerCorner = 24.dp, innerCorner = 8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Listen threshold (count a play)", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Seeking never counts toward listened time.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        val modes = listOf("either" to "Either", "seconds" to "Seconds", "percent" to "Percent")
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            modes.forEachIndexed { idx, (id, label) ->
+                                SegmentedButton(
+                                    selected = ap.listenThresholdMode == id,
+                                    onClick = { onUpdateAudioPreferences { it.copy(listenThresholdMode = id) } },
+                                    shape = SegmentedButtonDefaults.itemShape(idx, modes.size),
+                                    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    modifier = Modifier.testTag("settings_listen_mode_$id")
+                                )
+                            }
+                        }
+                        if (ap.listenThresholdMode != "percent") {
+                            Text("After ${ap.listenThresholdSeconds} seconds", style = MaterialTheme.typography.labelLarge)
+                            Slider(
+                                value = ap.listenThresholdSeconds.toFloat(),
+                                onValueChange = { s -> onUpdateAudioPreferences { it.copy(listenThresholdSeconds = s.toInt()) } },
+                                valueRange = 5f..300f,
+                                modifier = Modifier.testTag("settings_listen_seconds_slider")
+                            )
+                        }
+                        if (ap.listenThresholdMode != "seconds") {
+                            Text("After ${ap.listenThresholdPercent}% of song", style = MaterialTheme.typography.labelLarge)
+                            Slider(
+                                value = ap.listenThresholdPercent.toFloat(),
+                                onValueChange = { p -> onUpdateAudioPreferences { it.copy(listenThresholdPercent = p.toInt()) } },
+                                valueRange = 10f..100f,
+                                modifier = Modifier.testTag("settings_listen_percent_slider")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricsSettingsPage(
+    listState: LazyListState,
+    settings: SonoraSettings,
+    onSetPreferLrcOverEmbedded: (Boolean) -> Unit,
+    onSetPreferSyncedLyrics: (Boolean) -> Unit
+) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize().widthIn(max = 680.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        item(key = "lyrics_group") {
+            SettingsSection("Sources & style") {
+                Surface(
+                    shape = segmentedCardShape(0, 2, outerCorner = 24.dp, innerCorner = 8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Preferred lyrics source", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Choose which source opens first when both .lrc files and embedded tags exist.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            SegmentedButton(
+                                selected = settings.preferLrcOverEmbedded,
+                                onClick = { onSetPreferLrcOverEmbedded(true) },
+                                shape = SegmentedButtonDefaults.itemShape(0, 2),
+                                label = { Text(".lrc files") },
+                                modifier = Modifier.testTag("settings_lyrics_prefer_lrc")
+                            )
+                            SegmentedButton(
+                                selected = !settings.preferLrcOverEmbedded,
+                                onClick = { onSetPreferLrcOverEmbedded(false) },
+                                shape = SegmentedButtonDefaults.itemShape(1, 2),
+                                label = { Text("Embedded tags") },
+                                modifier = Modifier.testTag("settings_lyrics_prefer_embedded")
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    shape = segmentedCardShape(1, 2, outerCorner = 24.dp, innerCorner = 8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Preferred lyrics style", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Automatically falls back to the other style if unavailable.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            SegmentedButton(
+                                selected = settings.preferSyncedLyrics,
+                                onClick = { onSetPreferSyncedLyrics(true) },
+                                shape = SegmentedButtonDefaults.itemShape(0, 2),
+                                label = { Text("Synced") },
+                                modifier = Modifier.testTag("settings_lyrics_style_synced")
+                            )
+                            SegmentedButton(
+                                selected = !settings.preferSyncedLyrics,
+                                onClick = { onSetPreferSyncedLyrics(false) },
+                                shape = SegmentedButtonDefaults.itemShape(1, 2),
+                                label = { Text("Normal") },
+                                modifier = Modifier.testTag("settings_lyrics_style_normal")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationsWidgetsSettingsPage(
+    listState: LazyListState
+) {
+    val context = LocalContext.current
+    val notifAllowed = remember { AudioPermissions.hasNotificationPermission(context) }
+    var widgetMessage by remember { mutableStateOf<String?>(null) }
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize().widthIn(max = 680.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        item(key = "notif_widget_group") {
+            SettingsSection("System integration") {
+                SettingsActionRow(
+                    title = "Playback notifications",
+                    subtitle = if (notifAllowed) "Allowed • Media3 controls active while playing" else "Off • Tap to open Android notification settings",
+                    icon = Icons.Rounded.Notifications,
+                    index = 0,
+                    count = 2,
+                    onClick = {
+                        runCatching {
+                            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                }
+                            } else {
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                    data = Uri.parse("package:${context.packageName}")
+                                }
+                            }
+                            context.startActivity(intent)
+                        }
+                    },
+                    testTag = "settings_notifications_row"
+                )
+                SettingsActionRow(
+                    title = "Home screen widget",
+                    subtitle = widgetMessage ?: "Pin the Sonora playback widget to your home screen",
+                    icon = Icons.Rounded.Widgets,
+                    index = 1,
+                    count = 2,
+                    onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            val mgr = AppWidgetManager.getInstance(context)
+                            val provider = ComponentName(context, SonoraWidgetProvider::class.java)
+                            val ok = runCatching {
+                                mgr.isRequestPinAppWidgetSupported && mgr.requestPinAppWidget(provider, null, null)
+                            }.getOrDefault(false)
+                            widgetMessage = if (ok) "Follow your launcher prompt to place the widget"
+                            else "Add the Sonora widget from your launcher's widget picker"
+                        } else {
+                            widgetMessage = "Add the Sonora widget from your launcher's widget picker"
+                        }
+                    },
+                    testTag = "settings_widget_row"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackupDataSettingsPage(
+    listState: LazyListState,
+    settings: SonoraSettings,
+    backupStatusMessage: String?,
+    onPickFolder: () -> Unit,
+    onSetAutoBackupEnabled: (Boolean) -> Unit,
+    onRunBackupNow: () -> Unit,
+    onRestoreBackup: () -> Unit,
+    onOpenStatsBackup: () -> Unit
+) {
+    val hasFolder = settings.backupFolderTreeUri.isNotBlank()
+    val lastBackupText = if (settings.lastBackupMs > 0L) {
+        "Last backup: ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(settings.lastBackupMs))}"
+    } else if (hasFolder) {
+        "Folder ready • No backup written yet"
+    } else {
+        "Pick a folder for automatic daily backups"
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize().widthIn(max = 680.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        item(key = "backup_group") {
+            SettingsSection("Automatic & manual backups") {
+                SettingsActionRow(
+                    title = "Backup folder",
+                    subtitle = if (hasFolder) "SAF folder connected • Tap to change" else "Choose a folder to save automatic backups",
+                    icon = Icons.Rounded.Folder,
+                    index = 0,
+                    count = 4,
+                    onClick = onPickFolder,
+                    testTag = "settings_backup_folder_row"
+                )
+                SettingsSwitchRow(
+                    title = "Automatic daily backup",
+                    subtitle = if (hasFolder) "Saves newest 5 backups automatically" else "Select a backup folder first",
+                    checked = settings.autoBackupEnabled && hasFolder,
+                    onCheckedChange = { checked ->
+                        if (checked && !hasFolder) onPickFolder()
+                        else onSetAutoBackupEnabled(checked)
+                    },
+                    index = 1,
+                    count = 4
+                )
+                SettingsActionRow(
+                    title = "Back up now",
+                    subtitle = backupStatusMessage ?: lastBackupText,
+                    icon = Icons.Rounded.Backup,
+                    index = 2,
+                    count = 4,
+                    onClick = onRunBackupNow,
+                    testTag = "settings_backup_now_row"
+                )
+                SettingsActionRow(
+                    title = "Restore from backup",
+                    subtitle = "Restore tags, moods, notes, bookmarks, ratings & settings",
+                    icon = Icons.Rounded.Restore,
+                    index = 3,
+                    count = 4,
+                    onClick = onRestoreBackup,
+                    testTag = "settings_restore_backup_row"
+                )
+            }
+        }
+        item(key = "stats_group") {
+            SettingsSection("Data & insights") {
+                SettingsActionRow(
+                    title = "Listening stats & backup",
+                    subtitle = "Recap cards, heatmaps, and full JSON export/restore",
+                    icon = Icons.Rounded.Backup,
+                    index = 0,
+                    count = 1,
+                    onClick = onOpenStatsBackup,
+                    testTag = "settings_stats_backup_row"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutSettingsPage(
+    listState: LazyListState,
+    hasCrashLog: Boolean,
+    onReplayTour: () -> Unit,
+    onOpenAbout: () -> Unit
+) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize().widthIn(max = 680.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        item(key = "about_group") {
+            SettingsSection("Sonora") {
+                SettingsActionRow(
+                    title = "Replay app tour",
+                    subtitle = "Walk through gestures, designs, lyrics & folders",
+                    icon = Icons.Rounded.AutoAwesome,
+                    index = 0,
+                    count = 2,
+                    onClick = onReplayTour,
+                    testTag = "settings_replay_tour_row"
+                )
+                SettingsActionRow(
+                    title = "About Sonora",
+                    subtitle = if (hasCrashLog) "Version ${BuildConfig.VERSION_NAME} • Crash report saved"
+                    else "Version ${BuildConfig.VERSION_NAME} • Offline-first",
+                    icon = if (hasCrashLog) Icons.Rounded.BugReport else Icons.Rounded.Info,
+                    index = 1,
+                    count = 2,
+                    onClick = onOpenAbout,
+                    testTag = "settings_about_row"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSection(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)
+        )
+        content()
+    }
+}
+
+@Composable
+private fun SettingsActionRow(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    index: Int,
+    count: Int,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        shape = segmentedCardShape(index, count, outerCorner = 24.dp, innerCorner = 8.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    index: Int,
+    count: Int,
+    testTag: String? = null
+) {
+    Surface(
+        shape = segmentedCardShape(index, count, outerCorner = 24.dp, innerCorner = 8.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(modifier = Modifier.size(8.dp))
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                modifier = if (testTag != null) Modifier.testTag(testTag) else Modifier
+            )
+        }
+    }
+}

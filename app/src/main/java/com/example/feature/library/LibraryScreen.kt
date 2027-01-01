@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -97,7 +98,10 @@ import com.example.core.library.data.db.FolderSummary
 import com.example.core.library.data.db.GroupSummary
 import com.example.core.library.data.db.PlaylistSummary
 import com.example.core.library.data.db.TrackEntity
+import com.example.core.library.data.prefs.LibraryDensityStep
 import com.example.core.library.data.prefs.NavTab
+import com.example.core.ui.sonoraPinchDensity
+import com.example.core.ui.sonoraTabEntranceItem
 import com.example.core.library.data.prefs.SonoraSettings
 import com.example.core.library.sorting.ListSortOption
 import com.example.core.library.sorting.SonoraSorter
@@ -443,6 +447,24 @@ fun LibraryScreen(
         tracks.sortedByDescending { it.dateAddedEpochSec }
     }
 
+    val densityStep = if (activeTab != NavTab.HOME && activeTab != NavTab.CANVAS) {
+        settings.densityForTab(activeTab.id)
+    } else {
+        LibraryDensityStep.LIST_MEDIUM
+    }
+    val densityCols = densityStep.columns
+    var prevDensityCols by remember(activeTab) { mutableStateOf(densityCols) }
+    val playlistGridHeaderOffset = if (activeTab == NavTab.PLAYLISTS) 1 else 0
+    LaunchedEffect(densityStep) {
+        if (prevDensityCols != densityCols) {
+            val rawFirstRow = (listState.firstVisibleItemIndex - playlistGridHeaderOffset).coerceAtLeast(0)
+            val approxItemIdx = rawFirstRow * prevDensityCols
+            val targetRow = (approxItemIdx / densityCols) + if (listState.firstVisibleItemIndex < playlistGridHeaderOffset) 0 else playlistGridHeaderOffset
+            prevDensityCols = densityCols
+            listState.scrollToItem(targetRow.coerceAtLeast(0), 0)
+        }
+    }
+
     val (itemCount, labelProvider) = when (activeTab) {
         NavTab.SONGS -> sortedTracks.size to { idx: Int -> sortedTracks.getOrNull(idx)?.title.orEmpty() }
         NavTab.LIKED -> sortedLiked.size to { idx: Int -> sortedLiked.getOrNull(idx)?.title.orEmpty() }
@@ -453,6 +475,20 @@ fun LibraryScreen(
         NavTab.PLAYLISTS -> sortedPlaylists.size to { idx: Int -> sortedPlaylists.getOrNull(idx)?.name.orEmpty() }
         NavTab.HOME, NavTab.CANVAS -> 0 to { _: Int -> "" }
     }
+    val scrollerRowCount = if (densityStep.isGrid) {
+        ((itemCount + densityCols - 1) / densityCols) + playlistGridHeaderOffset
+    } else {
+        itemCount + playlistGridHeaderOffset
+    }
+    val scrollerLabelProvider: (Int) -> String = { rowIdx ->
+        val adjusted = (rowIdx - playlistGridHeaderOffset).coerceAtLeast(0)
+        labelProvider(if (densityStep.isGrid) adjusted * densityCols else adjusted)
+    }
+    val densityPinchEnabled = activeTab != NavTab.HOME &&
+        activeTab != NavTab.CANVAS &&
+        !isDraggingPlaylist &&
+        !isDraggingLiked &&
+        !isSelectionMode
 
     val heavyWeight = com.example.core.designsystem.sonoraHeavyWeight(tokens.themeConfig.fontPreset)
 
@@ -608,7 +644,16 @@ fun LibraryScreen(
                     modifier = Modifier.weight(1f)
                 )
             } else {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .sonoraPinchDensity(
+                            currentStep = densityStep,
+                            enabled = densityPinchEnabled,
+                            onStepChange = { next -> viewModel.setLibraryDensityForTab(activeTab.id, next) }
+                        )
+                ) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
@@ -624,284 +669,740 @@ fun LibraryScreen(
                             top = 4.dp,
                             bottom = bottomPadding
                         ),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(if (densityStep.isGrid) 10.dp else when (densityStep) {
+                            LibraryDensityStep.LIST_LARGE -> 8.dp
+                            LibraryDensityStep.LIST_SMALL -> 2.dp
+                            else -> 4.dp
+                        })
                     ) {
                         when (activeTab) {
                             NavTab.SONGS -> {
-                                itemsIndexed(
-                                    items = sortedTracks,
-                                    key = { idx, t -> "song_${t.id}_$idx" },
-                                    contentType = { _, _ -> "track_row" }
-                                ) { idx, track ->
-                                    val selected = track.id in selectedTrackIds
-                                    SonoraTrackRow(
-                                        track = track,
-                                        index = idx,
-                                        count = sortedTracks.size,
-                                        isPlaying = track.id == currentTrackId,
-                                        isFavorite = track.fingerprint in favoriteFps,
-                                        isSelectionMode = isSelectionMode,
-                                        isSelected = selected,
-                                        onClick = {
-                                            if (isSelectionMode) {
-                                                selectedTrackIds = if (selected) selectedTrackIds - track.id else selectedTrackIds + track.id
-                                            } else {
-                                                viewModel.playFromList(sortedTracks, idx, contextKey = SortListKeys.SONGS)
+                                if (densityStep.isGrid) {
+                                    val chunked = sortedTracks.chunked(densityCols)
+                                    itemsIndexed(
+                                        items = chunked,
+                                        key = { rIdx, row -> "song_grid_${densityCols}_${row.firstOrNull()?.id ?: rIdx}_$rIdx" },
+                                        contentType = { _, _ -> "track_grid_row" }
+                                    ) { rIdx, rowTracks ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .animateItem()
+                                                .sonoraTabEntranceItem(rIdx),
+                                            horizontalArrangement = Arrangement.spacedBy(if (densityCols >= 4) 6.dp else 10.dp)
+                                        ) {
+                                            rowTracks.forEachIndexed { colIdx, track ->
+                                                val globalIdx = rIdx * densityCols + colIdx
+                                                val selected = track.id in selectedTrackIds
+                                                LibraryDensityGridCard(
+                                                    title = track.title.ifBlank { track.displayName },
+                                                    subtitle = track.artist.ifBlank { "Unknown artist" },
+                                                    columns = densityCols,
+                                                    isHighlighted = track.id == currentTrackId || selected,
+                                                    isSelectionMode = isSelectionMode,
+                                                    isSelected = selected,
+                                                    artwork = {
+                                                        SonoraArtwork(
+                                                            contentUri = track.contentUri,
+                                                            filePath = track.filePath,
+                                                            albumId = track.albumId,
+                                                            contentDescription = track.title,
+                                                            shape = listArtShape,
+                                                            maxDecodePx = if (densityCols >= 4) 192 else 320,
+                                                            songId = track.id,
+                                                            lastModifiedMs = track.lastModifiedMs,
+                                                            sizeBytes = track.sizeBytes,
+                                                            modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        if (isSelectionMode) {
+                                                            selectedTrackIds = if (selected) selectedTrackIds - track.id else selectedTrackIds + track.id
+                                                        } else {
+                                                            viewModel.playFromList(sortedTracks, globalIdx, contextKey = SortListKeys.SONGS)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        selectedTrackIds = if (selected) selectedTrackIds - track.id else selectedTrackIds + track.id
+                                                    },
+                                                    modifier = Modifier.weight(1f)
+                                                )
                                             }
-                                        },
-                                        onLongClick = {
-                                            selectedTrackIds = if (selected) selectedTrackIds - track.id else selectedTrackIds + track.id
-                                        },
-                                        onPlayNext = { onPlayNext(track) },
-                                        onAddToQueue = { onAddToQueue(track) },
-                                        onEditTags = { onOpenTagEditor(listOf(track)) },
-                                        onToggleFavorite = {
-                                            viewModel.hub.setFavorite(track.fingerprint, track.fingerprint !in favoriteFps)
-                                        },
-                                        swipeContextList = sortedTracks
-                                    )
-                                }
-                            }
-                            NavTab.LIKED -> {
-                                itemsIndexed(
-                                    items = displayedLiked,
-                                    key = { _, t -> "liked_${t.id}_${t.fingerprint.take(10)}" },
-                                    contentType = { _, _ -> "track_row" }
-                                ) { idx, track ->
-                                    val likedKey = "liked_${track.id}_${track.fingerprint.take(10)}"
-                                    if (canReorderLiked) {
-                                        ReorderableItem(playlistReorderState, key = likedKey) { isDragging ->
+                                            repeat(densityCols - rowTracks.size) { Spacer(Modifier.weight(1f)) }
+                                        }
+                                    }
+                                } else {
+                                    itemsIndexed(
+                                        items = sortedTracks,
+                                        key = { idx, t -> "song_${t.id}_$idx" },
+                                        contentType = { _, _ -> "track_row" }
+                                    ) { idx, track ->
+                                        val selected = track.id in selectedTrackIds
+                                        if (densityStep == LibraryDensityStep.LIST_MEDIUM) {
                                             SonoraTrackRow(
                                                 track = track,
                                                 index = idx,
-                                                count = displayedLiked.size,
-                                                isPlaying = isDragging || track.id == currentTrackId,
-                                                isFavorite = true,
-                                                enableSwipe = false,
-                                                onClick = { viewModel.playFromList(displayedLiked, idx, contextKey = SortListKeys.LIKED) },
-                                                leadingSlot = {
-                                                    IconButton(
-                                                        onClick = {},
-                                                        modifier = Modifier.draggableHandle(
-                                                            onDragStarted = {
-                                                                isDraggingLiked = true
-                                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                            },
-                                                            onDragStopped = {
-                                                                isDraggingLiked = false
-                                                                viewModel.saveCustomOrder(
-                                                                    SortListKeys.LIKED,
-                                                                    localLikedOrder.map { it.fingerprint }
-                                                                )
-                                                            }
-                                                        )
-                                                    ) {
-                                                        Icon(
-                                                            Icons.Rounded.DragHandle,
-                                                            contentDescription = "Reorder ${track.title}",
-                                                            tint = if (isDragging) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
+                                                count = sortedTracks.size,
+                                                isPlaying = track.id == currentTrackId,
+                                                isFavorite = track.fingerprint in favoriteFps,
+                                                isSelectionMode = isSelectionMode,
+                                                isSelected = selected,
+                                                onClick = {
+                                                    if (isSelectionMode) {
+                                                        selectedTrackIds = if (selected) selectedTrackIds - track.id else selectedTrackIds + track.id
+                                                    } else {
+                                                        viewModel.playFromList(sortedTracks, idx, contextKey = SortListKeys.SONGS)
                                                     }
                                                 },
-                                                trailingSlot = {
-                                                    Text(
-                                                        text = formatDuration(track.durationMs),
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        color = if (isDragging) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.padding(end = 10.dp)
+                                                onLongClick = {
+                                                    selectedTrackIds = if (selected) selectedTrackIds - track.id else selectedTrackIds + track.id
+                                                },
+                                                onPlayNext = { onPlayNext(track) },
+                                                onAddToQueue = { onAddToQueue(track) },
+                                                onEditTags = { onOpenTagEditor(listOf(track)) },
+                                                onToggleFavorite = {
+                                                    viewModel.hub.setFavorite(track.fingerprint, track.fingerprint !in favoriteFps)
+                                                },
+                                                swipeContextList = sortedTracks,
+                                                modifier = Modifier.animateItem().sonoraTabEntranceItem(idx)
+                                            )
+                                        } else {
+                                            GroupRowCard(
+                                                title = track.title.ifBlank { track.displayName },
+                                                subtitle = "${track.artist.ifBlank { "Unknown artist" }} • ${formatDuration(track.durationMs)}",
+                                                index = idx,
+                                                count = sortedTracks.size,
+                                                isSelectionMode = isSelectionMode,
+                                                isSelected = selected || track.id == currentTrackId,
+                                                densityStep = densityStep,
+                                                leading = {
+                                                    SonoraArtwork(
+                                                        contentUri = track.contentUri,
+                                                        filePath = track.filePath,
+                                                        albumId = track.albumId,
+                                                        contentDescription = track.title,
+                                                        shape = listArtShape,
+                                                        maxDecodePx = if (densityStep == LibraryDensityStep.LIST_LARGE) 240 else 128,
+                                                        songId = track.id,
+                                                        lastModifiedMs = track.lastModifiedMs,
+                                                        sizeBytes = track.sizeBytes,
+                                                        modifier = Modifier.size(if (densityStep == LibraryDensityStep.LIST_LARGE) 68.dp else 40.dp)
                                                     )
-                                                }
+                                                },
+                                                onClick = {
+                                                    if (isSelectionMode) {
+                                                        selectedTrackIds = if (selected) selectedTrackIds - track.id else selectedTrackIds + track.id
+                                                    } else {
+                                                        viewModel.playFromList(sortedTracks, idx, contextKey = SortListKeys.SONGS)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    selectedTrackIds = if (selected) selectedTrackIds - track.id else selectedTrackIds + track.id
+                                                },
+                                                modifier = Modifier.animateItem().sonoraTabEntranceItem(idx)
                                             )
                                         }
-                                    } else {
-                                        val selected = track.id in selectedTrackIds
-                                        SonoraTrackRow(
-                                            track = track,
-                                            index = idx,
-                                            count = displayedLiked.size,
-                                            isPlaying = track.id == currentTrackId,
-                                            isFavorite = true,
-                                            isSelectionMode = isSelectionMode,
-                                            isSelected = selected,
-                                            swipeContextList = displayedLiked,
-                                            onClick = {
-                                                if (isSelectionMode) {
-                                                    selectedTrackIds = if (selected) selectedTrackIds - track.id else selectedTrackIds + track.id
-                                                } else {
-                                                    viewModel.playFromList(displayedLiked, idx, contextKey = SortListKeys.LIKED)
-                                                }
-                                            },
-                                            onLongClick = {
-                                                selectedTrackIds = if (selected) selectedTrackIds - track.id else selectedTrackIds + track.id
-                                            },
-                                            onPlayNext = { onPlayNext(track) },
-                                            onAddToQueue = { onAddToQueue(track) },
-                                            onEditTags = { onOpenTagEditor(listOf(track)) },
-                                            onToggleFavorite = {
-                                                viewModel.hub.setFavorite(track.fingerprint, false)
+                                    }
+                                }
+                            }
+                            NavTab.LIKED -> {
+                                if (densityStep.isGrid && !canReorderLiked) {
+                                    val chunked = displayedLiked.chunked(densityCols)
+                                    itemsIndexed(
+                                        items = chunked,
+                                        key = { rIdx, row -> "liked_grid_${densityCols}_${row.firstOrNull()?.id ?: rIdx}_$rIdx" },
+                                        contentType = { _, _ -> "track_grid_row" }
+                                    ) { rIdx, rowTracks ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .animateItem()
+                                                .sonoraTabEntranceItem(rIdx),
+                                            horizontalArrangement = Arrangement.spacedBy(if (densityCols >= 4) 6.dp else 10.dp)
+                                        ) {
+                                            rowTracks.forEachIndexed { colIdx, track ->
+                                                val globalIdx = rIdx * densityCols + colIdx
+                                                val selected = track.id in selectedTrackIds
+                                                LibraryDensityGridCard(
+                                                    title = track.title.ifBlank { track.displayName },
+                                                    subtitle = track.artist.ifBlank { "Unknown artist" },
+                                                    columns = densityCols,
+                                                    isHighlighted = track.id == currentTrackId || selected,
+                                                    isSelectionMode = isSelectionMode,
+                                                    isSelected = selected,
+                                                    artwork = {
+                                                        SonoraArtwork(
+                                                            contentUri = track.contentUri,
+                                                            filePath = track.filePath,
+                                                            albumId = track.albumId,
+                                                            contentDescription = track.title,
+                                                            shape = listArtShape,
+                                                            maxDecodePx = if (densityCols >= 4) 192 else 320,
+                                                            songId = track.id,
+                                                            lastModifiedMs = track.lastModifiedMs,
+                                                            sizeBytes = track.sizeBytes,
+                                                            modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        if (isSelectionMode) {
+                                                            selectedTrackIds = if (selected) selectedTrackIds - track.id else selectedTrackIds + track.id
+                                                        } else {
+                                                            viewModel.playFromList(displayedLiked, globalIdx, contextKey = SortListKeys.LIKED)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        selectedTrackIds = if (selected) selectedTrackIds - track.id else selectedTrackIds + track.id
+                                                    },
+                                                    modifier = Modifier.weight(1f)
+                                                )
                                             }
-                                        )
+                                            repeat(densityCols - rowTracks.size) { Spacer(Modifier.weight(1f)) }
+                                        }
+                                    }
+                                } else {
+                                    itemsIndexed(
+                                        items = displayedLiked,
+                                        key = { _, t -> "liked_${t.id}_${t.fingerprint.take(10)}" },
+                                        contentType = { _, _ -> "track_row" }
+                                    ) { idx, track ->
+                                        val likedKey = "liked_${track.id}_${track.fingerprint.take(10)}"
+                                        if (canReorderLiked) {
+                                            ReorderableItem(playlistReorderState, key = likedKey) { isDragging ->
+                                                SonoraTrackRow(
+                                                    track = track,
+                                                    index = idx,
+                                                    count = displayedLiked.size,
+                                                    isPlaying = isDragging || track.id == currentTrackId,
+                                                    isFavorite = true,
+                                                    enableSwipe = false,
+                                                    onClick = { viewModel.playFromList(displayedLiked, idx, contextKey = SortListKeys.LIKED) },
+                                                    leadingSlot = {
+                                                        IconButton(
+                                                            onClick = {},
+                                                            modifier = Modifier.draggableHandle(
+                                                                onDragStarted = {
+                                                                    isDraggingLiked = true
+                                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                },
+                                                                onDragStopped = {
+                                                                    isDraggingLiked = false
+                                                                    viewModel.saveCustomOrder(
+                                                                        SortListKeys.LIKED,
+                                                                        localLikedOrder.map { it.fingerprint }
+                                                                    )
+                                                                }
+                                                            )
+                                                        ) {
+                                                            Icon(
+                                                                Icons.Rounded.DragHandle,
+                                                                contentDescription = "Reorder ${track.title}",
+                                                                tint = if (isDragging) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                    },
+                                                    trailingSlot = {
+                                                        Text(
+                                                            text = formatDuration(track.durationMs),
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = if (isDragging) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.padding(end = 10.dp)
+                                                        )
+                                                    },
+                                                    modifier = Modifier.sonoraTabEntranceItem(idx)
+                                                )
+                                            }
+                                        } else {
+                                            val selected = track.id in selectedTrackIds
+                                            if (densityStep == LibraryDensityStep.LIST_MEDIUM) {
+                                                SonoraTrackRow(
+                                                    track = track,
+                                                    index = idx,
+                                                    count = displayedLiked.size,
+                                                    isPlaying = track.id == currentTrackId,
+                                                    isFavorite = true,
+                                                    isSelectionMode = isSelectionMode,
+                                                    isSelected = selected,
+                                                    swipeContextList = displayedLiked,
+                                                    onClick = {
+                                                        if (isSelectionMode) {
+                                                            selectedTrackIds = if (selected) selectedTrackIds - track.id else selectedTrackIds + track.id
+                                                        } else {
+                                                            viewModel.playFromList(displayedLiked, idx, contextKey = SortListKeys.LIKED)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        selectedTrackIds = if (selected) selectedTrackIds - track.id else selectedTrackIds + track.id
+                                                    },
+                                                    onPlayNext = { onPlayNext(track) },
+                                                    onAddToQueue = { onAddToQueue(track) },
+                                                    onEditTags = { onOpenTagEditor(listOf(track)) },
+                                                    onToggleFavorite = {
+                                                        viewModel.hub.setFavorite(track.fingerprint, false)
+                                                    },
+                                                    modifier = Modifier.animateItem().sonoraTabEntranceItem(idx)
+                                                )
+                                            } else {
+                                                GroupRowCard(
+                                                    title = track.title.ifBlank { track.displayName },
+                                                    subtitle = "${track.artist.ifBlank { "Unknown artist" }} • ${formatDuration(track.durationMs)}",
+                                                    index = idx,
+                                                    count = displayedLiked.size,
+                                                    isSelectionMode = isSelectionMode,
+                                                    isSelected = selected || track.id == currentTrackId,
+                                                    densityStep = densityStep,
+                                                    leading = {
+                                                        SonoraArtwork(
+                                                            contentUri = track.contentUri,
+                                                            filePath = track.filePath,
+                                                            albumId = track.albumId,
+                                                            contentDescription = track.title,
+                                                            shape = listArtShape,
+                                                            maxDecodePx = if (densityStep == LibraryDensityStep.LIST_LARGE) 240 else 128,
+                                                            songId = track.id,
+                                                            lastModifiedMs = track.lastModifiedMs,
+                                                            sizeBytes = track.sizeBytes,
+                                                            modifier = Modifier.size(if (densityStep == LibraryDensityStep.LIST_LARGE) 68.dp else 40.dp)
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        if (isSelectionMode) {
+                                                            selectedTrackIds = if (selected) selectedTrackIds - track.id else selectedTrackIds + track.id
+                                                        } else {
+                                                            viewModel.playFromList(displayedLiked, idx, contextKey = SortListKeys.LIKED)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        selectedTrackIds = if (selected) selectedTrackIds - track.id else selectedTrackIds + track.id
+                                                    },
+                                                    modifier = Modifier.animateItem().sonoraTabEntranceItem(idx)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                             NavTab.ALBUMS -> {
-                                itemsIndexed(
-                                    items = sortedAlbums,
-                                    key = { idx, a -> "album_${a.album}_${a.albumId}_$idx" },
-                                    contentType = { _, _ -> "album_row" }
-                                ) { idx, album ->
-                                    val repTrack = albumRepTrackById[album.albumId]
-                                        ?: albumRepTrackByName[album.album.trim().lowercase()]
-                                    val gKey = "alb:${album.albumId ?: -1L}:${album.album.trim().lowercase()}"
-                                    val isSel = gKey in selectedGroupKeys
-                                    GroupRowCard(
-                                        title = album.album.ifBlank { "Unknown album" },
-                                        subtitle = "${album.albumArtist.ifBlank { "Unknown artist" }} • ${album.trackCount} tracks",
-                                        index = idx,
-                                        count = sortedAlbums.size,
-                                        isSelectionMode = isSelectionMode,
-                                        isSelected = isSel,
-                                        leading = {
-                                            SonoraArtwork(
-                                                contentUri = repTrack?.contentUri,
-                                                filePath = repTrack?.filePath,
-                                                albumId = album.albumId ?: repTrack?.albumId,
-                                                contentDescription = album.album,
-                                                shape = listArtShape,
-                                                maxDecodePx = 168,
-                                                songId = repTrack?.id ?: 0L,
-                                                lastModifiedMs = repTrack?.lastModifiedMs ?: 0L,
-                                                sizeBytes = repTrack?.sizeBytes ?: 0L,
-                                                modifier = Modifier.size(56.dp)
-                                            )
-                                        },
-                                        onClick = {
-                                            if (isSelectionMode) {
-                                                selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
-                                            } else if (onOpenAlbumPage != null && album.album.isNotBlank()) {
-                                                onOpenAlbumPage(album.album)
-                                            } else {
-                                                activeDetail = LibraryDetail.Album(album)
+                                if (densityStep.isGrid) {
+                                    val chunked = sortedAlbums.chunked(densityCols)
+                                    itemsIndexed(
+                                        items = chunked,
+                                        key = { rIdx, row -> "album_grid_${densityCols}_${row.firstOrNull()?.albumId ?: rIdx}_$rIdx" },
+                                        contentType = { _, _ -> "album_grid_row" }
+                                    ) { rIdx, rowAlbums ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .animateItem()
+                                                .sonoraTabEntranceItem(rIdx),
+                                            horizontalArrangement = Arrangement.spacedBy(if (densityCols >= 4) 6.dp else 10.dp)
+                                        ) {
+                                            rowAlbums.forEach { album ->
+                                                val repTrack = albumRepTrackById[album.albumId]
+                                                    ?: albumRepTrackByName[album.album.trim().lowercase()]
+                                                val gKey = "alb:${album.albumId ?: -1L}:${album.album.trim().lowercase()}"
+                                                val isSel = gKey in selectedGroupKeys
+                                                LibraryDensityGridCard(
+                                                    title = album.album.ifBlank { "Unknown album" },
+                                                    subtitle = "${album.albumArtist.ifBlank { "Unknown artist" }} • ${album.trackCount}",
+                                                    columns = densityCols,
+                                                    isHighlighted = isSel,
+                                                    isSelectionMode = isSelectionMode,
+                                                    isSelected = isSel,
+                                                    artwork = {
+                                                        SonoraArtwork(
+                                                            contentUri = repTrack?.contentUri,
+                                                            filePath = repTrack?.filePath,
+                                                            albumId = album.albumId ?: repTrack?.albumId,
+                                                            contentDescription = album.album,
+                                                            shape = listArtShape,
+                                                            maxDecodePx = if (densityCols >= 4) 192 else 360,
+                                                            songId = repTrack?.id ?: 0L,
+                                                            lastModifiedMs = repTrack?.lastModifiedMs ?: 0L,
+                                                            sizeBytes = repTrack?.sizeBytes ?: 0L,
+                                                            modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        if (isSelectionMode) {
+                                                            selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
+                                                        } else if (onOpenAlbumPage != null && album.album.isNotBlank()) {
+                                                            onOpenAlbumPage(album.album)
+                                                        } else {
+                                                            activeDetail = LibraryDetail.Album(album)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
+                                                    },
+                                                    modifier = Modifier.weight(1f)
+                                                )
                                             }
-                                        },
-                                        onLongClick = {
-                                            selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
+                                            repeat(densityCols - rowAlbums.size) { Spacer(Modifier.weight(1f)) }
                                         }
-                                    )
+                                    }
+                                } else {
+                                    itemsIndexed(
+                                        items = sortedAlbums,
+                                        key = { idx, a -> "album_${a.album}_${a.albumId}_$idx" },
+                                        contentType = { _, _ -> "album_row" }
+                                    ) { idx, album ->
+                                        val repTrack = albumRepTrackById[album.albumId]
+                                            ?: albumRepTrackByName[album.album.trim().lowercase()]
+                                        val gKey = "alb:${album.albumId ?: -1L}:${album.album.trim().lowercase()}"
+                                        val isSel = gKey in selectedGroupKeys
+                                        val artSize = when (densityStep) {
+                                            LibraryDensityStep.LIST_LARGE -> 68.dp
+                                            LibraryDensityStep.LIST_SMALL -> 40.dp
+                                            else -> 56.dp
+                                        }
+                                        GroupRowCard(
+                                            title = album.album.ifBlank { "Unknown album" },
+                                            subtitle = "${album.albumArtist.ifBlank { "Unknown artist" }} • ${album.trackCount} tracks",
+                                            index = idx,
+                                            count = sortedAlbums.size,
+                                            isSelectionMode = isSelectionMode,
+                                            isSelected = isSel,
+                                            densityStep = densityStep,
+                                            leading = {
+                                                SonoraArtwork(
+                                                    contentUri = repTrack?.contentUri,
+                                                    filePath = repTrack?.filePath,
+                                                    albumId = album.albumId ?: repTrack?.albumId,
+                                                    contentDescription = album.album,
+                                                    shape = listArtShape,
+                                                    maxDecodePx = if (densityStep == LibraryDensityStep.LIST_LARGE) 240 else 168,
+                                                    songId = repTrack?.id ?: 0L,
+                                                    lastModifiedMs = repTrack?.lastModifiedMs ?: 0L,
+                                                    sizeBytes = repTrack?.sizeBytes ?: 0L,
+                                                    modifier = Modifier.size(artSize)
+                                                )
+                                            },
+                                            onClick = {
+                                                if (isSelectionMode) {
+                                                    selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
+                                                } else if (onOpenAlbumPage != null && album.album.isNotBlank()) {
+                                                    onOpenAlbumPage(album.album)
+                                                } else {
+                                                    activeDetail = LibraryDetail.Album(album)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
+                                            },
+                                            modifier = Modifier.animateItem().sonoraTabEntranceItem(idx)
+                                        )
+                                    }
                                 }
                             }
                             NavTab.ARTISTS -> {
-                                itemsIndexed(
-                                    items = sortedArtists,
-                                    key = { idx, a -> "artist_${a.name}_$idx" },
-                                    contentType = { _, _ -> "artist_row" }
-                                ) { idx, artist ->
-                                    val cleanName = artist.name.takeIf { it.isNotBlank() && !it.all(Char::isDigit) }
-                                        ?: "Unknown artist"
-                                    val indexedEntry = artistIndex.lookup(cleanName, settings.multiValueConfig)
-                                    val artTrack = com.example.core.library.tags.ArtistIndex.resolveArtistArtTrack(
-                                        artistEntry = indexedEntry,
-                                        cacheMap = com.example.core.ui.LocalArtworkCacheMap.current
-                                    )
-                                    val displayTrackCount = indexedEntry?.trackCount ?: artist.trackCount
-                                    val displayAlbumCount = indexedEntry?.albumCount ?: artist.albumCount
-                                    val gKey = "art:${cleanName.lowercase()}"
-                                    val isSel = gKey in selectedGroupKeys
-                                    GroupRowCard(
-                                        title = cleanName,
-                                        subtitle = "$displayAlbumCount ${if (displayAlbumCount == 1) "album" else "albums"} • $displayTrackCount ${if (displayTrackCount == 1) "track" else "tracks"}",
-                                        index = idx,
-                                        count = sortedArtists.size,
-                                        isSelectionMode = isSelectionMode,
-                                        isSelected = isSel,
-                                        leading = {
-                                            SonoraArtwork(
-                                                contentUri = artTrack?.contentUri,
-                                                filePath = artTrack?.filePath,
-                                                albumId = artTrack?.albumId,
-                                                contentDescription = cleanName,
-                                                shape = SonoraExpressiveShapes.Cookie7Shape,
-                                                iconSize = 24.dp,
-                                                maxDecodePx = 168,
-                                                songId = artTrack?.id ?: 0L,
-                                                lastModifiedMs = artTrack?.lastModifiedMs ?: 0L,
-                                                sizeBytes = artTrack?.sizeBytes ?: 0L,
-                                                modifier = Modifier.size(56.dp)
-                                            )
-                                        },
-                                        onClick = {
-                                            if (isSelectionMode) {
-                                                selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
-                                            } else if (onOpenArtistPage != null) {
-                                                onOpenArtistPage(cleanName)
-                                            } else {
-                                                activeDetail = LibraryDetail.Artist(artist)
+                                if (densityStep.isGrid) {
+                                    val chunked = sortedArtists.chunked(densityCols)
+                                    itemsIndexed(
+                                        items = chunked,
+                                        key = { rIdx, row -> "artist_grid_${densityCols}_${row.firstOrNull()?.name ?: rIdx}_$rIdx" },
+                                        contentType = { _, _ -> "artist_grid_row" }
+                                    ) { rIdx, rowArtists ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .animateItem()
+                                                .sonoraTabEntranceItem(rIdx),
+                                            horizontalArrangement = Arrangement.spacedBy(if (densityCols >= 4) 6.dp else 10.dp)
+                                        ) {
+                                            rowArtists.forEach { artist ->
+                                                val cleanName = artist.name.takeIf { it.isNotBlank() && !it.all(Char::isDigit) }
+                                                    ?: "Unknown artist"
+                                                val indexedEntry = artistIndex.lookup(cleanName, settings.multiValueConfig)
+                                                val artTrack = com.example.core.library.tags.ArtistIndex.resolveArtistArtTrack(
+                                                    artistEntry = indexedEntry,
+                                                    cacheMap = com.example.core.ui.LocalArtworkCacheMap.current
+                                                )
+                                                val displayTrackCount = indexedEntry?.trackCount ?: artist.trackCount
+                                                val gKey = "art:${cleanName.lowercase()}"
+                                                val isSel = gKey in selectedGroupKeys
+                                                LibraryDensityGridCard(
+                                                    title = cleanName,
+                                                    subtitle = "$displayTrackCount ${if (displayTrackCount == 1) "track" else "tracks"}",
+                                                    columns = densityCols,
+                                                    isHighlighted = isSel,
+                                                    isSelectionMode = isSelectionMode,
+                                                    isSelected = isSel,
+                                                    artwork = {
+                                                        SonoraArtwork(
+                                                            contentUri = artTrack?.contentUri,
+                                                            filePath = artTrack?.filePath,
+                                                            albumId = artTrack?.albumId,
+                                                            contentDescription = cleanName,
+                                                            shape = SonoraExpressiveShapes.Cookie7Shape,
+                                                            iconSize = 24.dp,
+                                                            maxDecodePx = if (densityCols >= 4) 192 else 360,
+                                                            songId = artTrack?.id ?: 0L,
+                                                            lastModifiedMs = artTrack?.lastModifiedMs ?: 0L,
+                                                            sizeBytes = artTrack?.sizeBytes ?: 0L,
+                                                            modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        if (isSelectionMode) {
+                                                            selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
+                                                        } else if (onOpenArtistPage != null) {
+                                                            onOpenArtistPage(cleanName)
+                                                        } else {
+                                                            activeDetail = LibraryDetail.Artist(artist)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
+                                                    },
+                                                    modifier = Modifier.weight(1f)
+                                                )
                                             }
-                                        },
-                                        onLongClick = {
-                                            selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
+                                            repeat(densityCols - rowArtists.size) { Spacer(Modifier.weight(1f)) }
                                         }
-                                    )
+                                    }
+                                } else {
+                                    itemsIndexed(
+                                        items = sortedArtists,
+                                        key = { idx, a -> "artist_${a.name}_$idx" },
+                                        contentType = { _, _ -> "artist_row" }
+                                    ) { idx, artist ->
+                                        val cleanName = artist.name.takeIf { it.isNotBlank() && !it.all(Char::isDigit) }
+                                            ?: "Unknown artist"
+                                        val indexedEntry = artistIndex.lookup(cleanName, settings.multiValueConfig)
+                                        val artTrack = com.example.core.library.tags.ArtistIndex.resolveArtistArtTrack(
+                                            artistEntry = indexedEntry,
+                                            cacheMap = com.example.core.ui.LocalArtworkCacheMap.current
+                                        )
+                                        val displayTrackCount = indexedEntry?.trackCount ?: artist.trackCount
+                                        val displayAlbumCount = indexedEntry?.albumCount ?: artist.albumCount
+                                        val gKey = "art:${cleanName.lowercase()}"
+                                        val isSel = gKey in selectedGroupKeys
+                                        val artSize = when (densityStep) {
+                                            LibraryDensityStep.LIST_LARGE -> 68.dp
+                                            LibraryDensityStep.LIST_SMALL -> 40.dp
+                                            else -> 56.dp
+                                        }
+                                        GroupRowCard(
+                                            title = cleanName,
+                                            subtitle = "$displayAlbumCount ${if (displayAlbumCount == 1) "album" else "albums"} • $displayTrackCount ${if (displayTrackCount == 1) "track" else "tracks"}",
+                                            index = idx,
+                                            count = sortedArtists.size,
+                                            isSelectionMode = isSelectionMode,
+                                            isSelected = isSel,
+                                            densityStep = densityStep,
+                                            leading = {
+                                                SonoraArtwork(
+                                                    contentUri = artTrack?.contentUri,
+                                                    filePath = artTrack?.filePath,
+                                                    albumId = artTrack?.albumId,
+                                                    contentDescription = cleanName,
+                                                    shape = SonoraExpressiveShapes.Cookie7Shape,
+                                                    iconSize = 24.dp,
+                                                    maxDecodePx = if (densityStep == LibraryDensityStep.LIST_LARGE) 240 else 168,
+                                                    songId = artTrack?.id ?: 0L,
+                                                    lastModifiedMs = artTrack?.lastModifiedMs ?: 0L,
+                                                    sizeBytes = artTrack?.sizeBytes ?: 0L,
+                                                    modifier = Modifier.size(artSize)
+                                                )
+                                            },
+                                            onClick = {
+                                                if (isSelectionMode) {
+                                                    selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
+                                                } else if (onOpenArtistPage != null) {
+                                                    onOpenArtistPage(cleanName)
+                                                } else {
+                                                    activeDetail = LibraryDetail.Artist(artist)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
+                                            },
+                                            modifier = Modifier.animateItem().sonoraTabEntranceItem(idx)
+                                        )
+                                    }
                                 }
                             }
                             NavTab.GENRES -> {
-                                itemsIndexed(
-                                    items = sortedGenres,
-                                    key = { idx, g -> "genre_${g.name}_$idx" },
-                                    contentType = { _, _ -> "genre_row" }
-                                ) { idx, genre ->
-                                    val gKey = "gen:${genre.name.trim().lowercase()}"
-                                    val isSel = gKey in selectedGroupKeys
-                                    GroupRowCard(
-                                        title = genre.name.ifBlank { "Unknown genre" },
-                                        subtitle = "${genre.trackCount} tracks",
-                                        index = idx,
-                                        count = sortedGenres.size,
-                                        isSelectionMode = isSelectionMode,
-                                        isSelected = isSel,
-                                        leading = { IconBadge(Icons.Rounded.Category) },
-                                        onClick = {
-                                            if (isSelectionMode) {
-                                                selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
-                                            } else if (onOpenGenrePage != null && genre.name.isNotBlank()) {
-                                                onOpenGenrePage(genre.name)
-                                            } else {
-                                                activeDetail = LibraryDetail.Genre(genre)
+                                if (densityStep.isGrid) {
+                                    val chunked = sortedGenres.chunked(densityCols)
+                                    itemsIndexed(
+                                        items = chunked,
+                                        key = { rIdx, row -> "genre_grid_${densityCols}_${row.firstOrNull()?.name ?: rIdx}_$rIdx" },
+                                        contentType = { _, _ -> "genre_grid_row" }
+                                    ) { rIdx, rowGenres ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .animateItem()
+                                                .sonoraTabEntranceItem(rIdx),
+                                            horizontalArrangement = Arrangement.spacedBy(if (densityCols >= 4) 6.dp else 10.dp)
+                                        ) {
+                                            rowGenres.forEach { genre ->
+                                                val gKey = "gen:${genre.name.trim().lowercase()}"
+                                                val isSel = gKey in selectedGroupKeys
+                                                LibraryDensityGridCard(
+                                                    title = genre.name.ifBlank { "Unknown genre" },
+                                                    subtitle = "${genre.trackCount} tracks",
+                                                    columns = densityCols,
+                                                    isHighlighted = isSel,
+                                                    isSelectionMode = isSelectionMode,
+                                                    isSelected = isSel,
+                                                    artwork = {
+                                                        Surface(
+                                                            shape = SonoraExpressiveShapes.Cookie7Shape,
+                                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                                            modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+                                                        ) {
+                                                            Box(contentAlignment = Alignment.Center) {
+                                                                Icon(
+                                                                    Icons.Rounded.Category,
+                                                                    contentDescription = null,
+                                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                                    modifier = Modifier.size(if (densityCols >= 4) 24.dp else 36.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                    onClick = {
+                                                        if (isSelectionMode) {
+                                                            selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
+                                                        } else if (onOpenGenrePage != null && genre.name.isNotBlank()) {
+                                                            onOpenGenrePage(genre.name)
+                                                        } else {
+                                                            activeDetail = LibraryDetail.Genre(genre)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
+                                                    },
+                                                    modifier = Modifier.weight(1f)
+                                                )
                                             }
-                                        },
-                                        onLongClick = {
-                                            selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
+                                            repeat(densityCols - rowGenres.size) { Spacer(Modifier.weight(1f)) }
                                         }
-                                    )
+                                    }
+                                } else {
+                                    itemsIndexed(
+                                        items = sortedGenres,
+                                        key = { idx, g -> "genre_${g.name}_$idx" },
+                                        contentType = { _, _ -> "genre_row" }
+                                    ) { idx, genre ->
+                                        val gKey = "gen:${genre.name.trim().lowercase()}"
+                                        val isSel = gKey in selectedGroupKeys
+                                        GroupRowCard(
+                                            title = genre.name.ifBlank { "Unknown genre" },
+                                            subtitle = "${genre.trackCount} tracks",
+                                            index = idx,
+                                            count = sortedGenres.size,
+                                            isSelectionMode = isSelectionMode,
+                                            isSelected = isSel,
+                                            densityStep = densityStep,
+                                            leading = { IconBadge(Icons.Rounded.Category, size = if (densityStep == LibraryDensityStep.LIST_LARGE) 64.dp else if (densityStep == LibraryDensityStep.LIST_SMALL) 40.dp else 52.dp) },
+                                            onClick = {
+                                                if (isSelectionMode) {
+                                                    selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
+                                                } else if (onOpenGenrePage != null && genre.name.isNotBlank()) {
+                                                    onOpenGenrePage(genre.name)
+                                                } else {
+                                                    activeDetail = LibraryDetail.Genre(genre)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
+                                            },
+                                            modifier = Modifier.animateItem().sonoraTabEntranceItem(idx)
+                                        )
+                                    }
                                 }
                             }
                             NavTab.FOLDERS -> {
-                                itemsIndexed(
-                                    items = sortedFolders,
-                                    key = { idx, f -> "folder_${f.folderPath}_$idx" },
-                                    contentType = { _, _ -> "folder_row" }
-                                ) { idx, folder ->
-                                    val gKey = "fld:${folder.folderPath.trim().lowercase()}"
-                                    val isSel = gKey in selectedGroupKeys
-                                    GroupRowCard(
-                                        title = folder.folderName,
-                                        subtitle = "${folder.trackCount} tracks • ${folder.folderPath}",
-                                        index = idx,
-                                        count = sortedFolders.size,
-                                        isSelectionMode = isSelectionMode,
-                                        isSelected = isSel,
-                                        leading = { IconBadge(Icons.Rounded.Folder) },
-                                        onClick = {
-                                            if (isSelectionMode) {
-                                                selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
-                                            } else {
-                                                activeDetail = LibraryDetail.Folder(folder)
+                                if (densityStep.isGrid) {
+                                    val chunked = sortedFolders.chunked(densityCols)
+                                    itemsIndexed(
+                                        items = chunked,
+                                        key = { rIdx, row -> "folder_grid_${densityCols}_${row.firstOrNull()?.folderPath ?: rIdx}_$rIdx" },
+                                        contentType = { _, _ -> "folder_grid_row" }
+                                    ) { rIdx, rowFolders ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .animateItem()
+                                                .sonoraTabEntranceItem(rIdx),
+                                            horizontalArrangement = Arrangement.spacedBy(if (densityCols >= 4) 6.dp else 10.dp)
+                                        ) {
+                                            rowFolders.forEach { folder ->
+                                                val gKey = "fld:${folder.folderPath.trim().lowercase()}"
+                                                val isSel = gKey in selectedGroupKeys
+                                                LibraryDensityGridCard(
+                                                    title = folder.folderName,
+                                                    subtitle = "${folder.trackCount} tracks",
+                                                    columns = densityCols,
+                                                    isHighlighted = isSel,
+                                                    isSelectionMode = isSelectionMode,
+                                                    isSelected = isSel,
+                                                    artwork = {
+                                                        Surface(
+                                                            shape = listArtShape,
+                                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                                            modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+                                                        ) {
+                                                            Box(contentAlignment = Alignment.Center) {
+                                                                Icon(
+                                                                    Icons.Rounded.Folder,
+                                                                    contentDescription = null,
+                                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                                    modifier = Modifier.size(if (densityCols >= 4) 24.dp else 36.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                    onClick = {
+                                                        if (isSelectionMode) {
+                                                            selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
+                                                        } else {
+                                                            activeDetail = LibraryDetail.Folder(folder)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
+                                                    },
+                                                    modifier = Modifier.weight(1f)
+                                                )
                                             }
-                                        },
-                                        onLongClick = {
-                                            selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
+                                            repeat(densityCols - rowFolders.size) { Spacer(Modifier.weight(1f)) }
                                         }
-                                    )
+                                    }
+                                } else {
+                                    itemsIndexed(
+                                        items = sortedFolders,
+                                        key = { idx, f -> "folder_${f.folderPath}_$idx" },
+                                        contentType = { _, _ -> "folder_row" }
+                                    ) { idx, folder ->
+                                        val gKey = "fld:${folder.folderPath.trim().lowercase()}"
+                                        val isSel = gKey in selectedGroupKeys
+                                        GroupRowCard(
+                                            title = folder.folderName,
+                                            subtitle = "${folder.trackCount} tracks • ${folder.folderPath}",
+                                            index = idx,
+                                            count = sortedFolders.size,
+                                            isSelectionMode = isSelectionMode,
+                                            isSelected = isSel,
+                                            densityStep = densityStep,
+                                            leading = { IconBadge(Icons.Rounded.Folder, size = if (densityStep == LibraryDensityStep.LIST_LARGE) 64.dp else if (densityStep == LibraryDensityStep.LIST_SMALL) 40.dp else 52.dp) },
+                                            onClick = {
+                                                if (isSelectionMode) {
+                                                    selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
+                                                } else {
+                                                    activeDetail = LibraryDetail.Folder(folder)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                selectedGroupKeys = if (isSel) selectedGroupKeys - gKey else selectedGroupKeys + gKey
+                                            },
+                                            modifier = Modifier.animateItem().sonoraTabEntranceItem(idx)
+                                        )
+                                    }
                                 }
                             }
                             NavTab.PLAYLISTS -> {
@@ -1051,6 +1552,63 @@ fun LibraryScreen(
                                             }
                                         }
                                     }
+                                } else if (densityStep.isGrid && !canReorderPlaylists) {
+                                    val chunked = displayedPlaylists.chunked(densityCols)
+                                    itemsIndexed(
+                                        items = chunked,
+                                        key = { rIdx, row -> "pl_grid_${densityCols}_${row.firstOrNull()?.id ?: rIdx}_$rIdx" },
+                                        contentType = { _, _ -> "playlist_grid_row" }
+                                    ) { rIdx, rowPlaylists ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .animateItem()
+                                                .sonoraTabEntranceItem(rIdx + 1),
+                                            horizontalArrangement = Arrangement.spacedBy(if (densityCols >= 4) 6.dp else 10.dp)
+                                        ) {
+                                            rowPlaylists.forEach { playlist ->
+                                                val liveCount = resolvedPlaylistCounts[playlist.id] ?: playlist.trackCount
+                                                val coverTracks = playlistCoverTracks[playlist.id].orEmpty()
+                                                val customCover = settings.playlistCoverUris[playlist.id]
+                                                val plSelKey = "pl:${playlist.id}"
+                                                val isPlSel = plSelKey in selectedGroupKeys
+                                                LibraryDensityGridCard(
+                                                    title = playlist.name,
+                                                    subtitle = "${if (playlist.isSmart) "Smart • " else ""}$liveCount ${if (liveCount == 1) "song" else "songs"}",
+                                                    columns = densityCols,
+                                                    isHighlighted = isPlSel,
+                                                    isSelectionMode = isSelectionMode,
+                                                    isSelected = isPlSel,
+                                                    artwork = {
+                                                        PlaylistCoverArt(
+                                                            coverTracks = coverTracks,
+                                                            customCoverPath = customCover,
+                                                            contentDescription = playlist.name,
+                                                            shape = if (playlist.isSmart) SonoraExpressiveShapes.Cookie7Shape else listArtShape,
+                                                            isSmart = playlist.isSmart,
+                                                            iconSize = 24.dp,
+                                                            maxDecodePx = if (densityCols >= 4) 192 else 320,
+                                                            modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        if (isSelectionMode) {
+                                                            selectedGroupKeys = if (isPlSel) selectedGroupKeys - plSelKey else selectedGroupKeys + plSelKey
+                                                        } else if (onOpenPlaylistScreen != null) {
+                                                            onOpenPlaylistScreen(PlaylistDetailTarget.User(playlist.id))
+                                                        } else {
+                                                            activeDetail = LibraryDetail.Playlist(playlist)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        selectedGroupKeys = if (isPlSel) selectedGroupKeys - plSelKey else selectedGroupKeys + plSelKey
+                                                    },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                            repeat(densityCols - rowPlaylists.size) { Spacer(Modifier.weight(1f)) }
+                                        }
+                                    }
                                 } else {
                                     itemsIndexed(
                                         items = displayedPlaylists,
@@ -1074,6 +1632,8 @@ fun LibraryScreen(
                                                 subtitleColor = playlistSubtitleInk,
                                                 isSelectionMode = isSelectionMode,
                                                 isSelected = isPlSel,
+                                                densityStep = densityStep,
+                                                modifier = Modifier.sonoraTabEntranceItem(idx + 1),
                                                 leading = {
                                                     PlaylistCoverArt(
                                                         coverTracks = coverTracks,
@@ -1244,8 +1804,8 @@ fun LibraryScreen(
 
                     SonoraFastScroller(
                         listState = listState,
-                        itemCount = itemCount,
-                        labelProvider = labelProvider,
+                        itemCount = scrollerRowCount,
+                        labelProvider = scrollerLabelProvider,
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .padding(end = 2.dp, bottom = bottomPadding)
@@ -1787,19 +2347,105 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun IconBadge(icon: androidx.compose.ui.graphics.vector.ImageVector) {
+private fun IconBadge(icon: androidx.compose.ui.graphics.vector.ImageVector, size: Dp = 52.dp) {
     Surface(
         shape = SonoraExpressiveShapes.Cookie7Shape,
         color = MaterialTheme.colorScheme.secondaryContainer,
-        modifier = Modifier.size(52.dp)
+        modifier = Modifier.size(size)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size((size.value * 0.46f).dp.coerceIn(18.dp, 28.dp))
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LibraryDensityGridCard(
+    title: String,
+    subtitle: String,
+    columns: Int,
+    artwork: @Composable () -> Unit,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    isHighlighted: Boolean = false,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val cs = MaterialTheme.colorScheme
+    val compact = columns >= 4
+    Surface(
+        shape = RoundedCornerShape(if (compact) 14.dp else 18.dp),
+        color = if (isHighlighted) cs.secondaryContainer else cs.surfaceContainerLow,
+        border = if (isSelected) BorderStroke(1.5.dp, cs.primary) else null,
+        modifier = modifier
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick?.let { action ->
+                    {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        action()
+                    }
+                }
+            )
+    ) {
+        Column(
+            modifier = Modifier.padding(if (compact) 4.dp else 8.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)
+        ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                artwork()
+                if (isSelected || isSelectionMode) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isSelected) cs.primary else cs.surfaceContainerHighest.copy(alpha = 0.85f),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .size(20.dp)
+                    ) {
+                        if (isSelected) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Selected",
+                                    tint = cs.onPrimary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Text(
+                text = title,
+                style = when {
+                    compact -> MaterialTheme.typography.labelSmall
+                    columns == 3 -> MaterialTheme.typography.labelMedium
+                    else -> MaterialTheme.typography.titleSmall
+                },
+                fontWeight = FontWeight.SemiBold,
+                color = if (isHighlighted) cs.onSecondaryContainer else cs.onSurface,
+                maxLines = if (compact) 1 else 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            // GRID_4 intentionally shows artwork + single-line title only.
+            if (!compact && subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isHighlighted) cs.onSecondaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -1819,18 +2465,30 @@ private fun GroupRowCard(
     titleWeight: FontWeight? = null,
     titleColor: androidx.compose.ui.graphics.Color? = null,
     subtitleColor: androidx.compose.ui.graphics.Color? = null,
+    densityStep: LibraryDensityStep = LibraryDensityStep.LIST_MEDIUM,
+    modifier: Modifier = Modifier,
     trailing: (@Composable () -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val cs = MaterialTheme.colorScheme
     val shape = segmentedCardShape(index, count, outerCorner = 24.dp, innerCorner = 8.dp)
+    val minHeight = when (densityStep) {
+        LibraryDensityStep.LIST_LARGE -> 88.dp
+        LibraryDensityStep.LIST_SMALL -> 54.dp
+        else -> 72.dp
+    }
+    val vertPad = when (densityStep) {
+        LibraryDensityStep.LIST_LARGE -> 10.dp
+        LibraryDensityStep.LIST_SMALL -> 5.dp
+        else -> 8.dp
+    }
     Surface(
         shape = shape,
         color = if (isSelected) cs.secondaryContainer else cs.surfaceContainerLow,
         border = if (isSelected) BorderStroke(1.5.dp, cs.primary) else null,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 72.dp)
+            .heightIn(min = minHeight)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick?.let { action ->
@@ -1844,9 +2502,9 @@ private fun GroupRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = if (densityStep == LibraryDensityStep.LIST_SMALL) 10.dp else 12.dp, vertical = vertPad),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (densityStep == LibraryDensityStep.LIST_SMALL) 10.dp else 12.dp)
         ) {
             Box {
                 leading()
@@ -1869,20 +2527,21 @@ private fun GroupRowCard(
                     }
                 }
             }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (densityStep == LibraryDensityStep.LIST_SMALL) 1.dp else 2.dp)) {
                 Text(
                     text = title,
-                    style = if (titleWeight != null) MaterialTheme.typography.titleMedium.copy(fontWeight = titleWeight)
-                    else MaterialTheme.typography.titleMedium,
+                    style = (if (densityStep == LibraryDensityStep.LIST_LARGE) MaterialTheme.typography.titleLarge else if (densityStep == LibraryDensityStep.LIST_SMALL) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium).let { base ->
+                        if (titleWeight != null) base.copy(fontWeight = titleWeight) else base
+                    },
                     color = if (isSelected) cs.onSecondaryContainer else (titleColor ?: cs.onSurface),
-                    maxLines = 2,
+                    maxLines = if (densityStep == LibraryDensityStep.LIST_SMALL) 1 else 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = if (densityStep == LibraryDensityStep.LIST_SMALL) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
                     color = if (isSelected) cs.onSecondaryContainer.copy(alpha = 0.8f) else (subtitleColor ?: cs.onSurfaceVariant),
-                    maxLines = 2,
+                    maxLines = if (densityStep == LibraryDensityStep.LIST_SMALL) 1 else 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }

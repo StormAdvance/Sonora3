@@ -16,6 +16,17 @@ enum class SonoraShuffleMode(val id: String, val label: String) {
         SMART -> OFF
     }
 
+    /**
+     * Single-tap toggle: turns shuffle OFF if currently active, otherwise restores
+     * [lastActiveMode] (defaulting to [RANDOM] if [lastActiveMode] is [OFF]).
+     */
+    fun toggle(lastActiveMode: SonoraShuffleMode = RANDOM): SonoraShuffleMode =
+        if (this == OFF) {
+            if (lastActiveMode == OFF) RANDOM else lastActiveMode
+        } else {
+            OFF
+        }
+
     companion object {
         fun fromId(id: String?): SonoraShuffleMode =
             entries.firstOrNull { it.id == id } ?: OFF

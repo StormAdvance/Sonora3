@@ -54,7 +54,12 @@ data class BackupAppSettings(
     val mixReshuffleEpochDay: Long = 0L,
     val hiddenTrackFingerprints: Set<String> = emptySet(),
     val scanFilterConfigJson: String = "",
-    val swipeActionsConfigJson: String = ""
+    val swipeActionsConfigJson: String = "",
+    val nowPlayingButtonsConfigJson: String = "",
+    val libraryDensityByTabJson: String = "",
+    val smartEqPresetEnabled: Boolean = false,
+    val smartEqFallbackPresetId: String = "flat",
+    val autoCheckUpdatesEnabled: Boolean = true
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("refreshOnStartup", refreshOnStartup)
@@ -72,6 +77,11 @@ data class BackupAppSettings(
         put("hiddenTrackFingerprints", JSONArray(hiddenTrackFingerprints.toList()))
         if (scanFilterConfigJson.isNotBlank()) put("scanFilterConfigJson", scanFilterConfigJson)
         if (swipeActionsConfigJson.isNotBlank()) put("swipeActionsConfigJson", swipeActionsConfigJson)
+        if (nowPlayingButtonsConfigJson.isNotBlank()) put("nowPlayingButtonsConfigJson", nowPlayingButtonsConfigJson)
+        if (libraryDensityByTabJson.isNotBlank()) put("libraryDensityByTabJson", libraryDensityByTabJson)
+        put("smartEqPresetEnabled", smartEqPresetEnabled)
+        put("smartEqFallbackPresetId", smartEqFallbackPresetId)
+        put("autoCheckUpdatesEnabled", autoCheckUpdatesEnabled)
     }
 
     companion object {
@@ -100,7 +110,12 @@ data class BackupAppSettings(
                 mixReshuffleEpochDay = o.optLong("mixReshuffleEpochDay", 0L),
                 hiddenTrackFingerprints = hiddenSet,
                 scanFilterConfigJson = o.optString("scanFilterConfigJson", ""),
-                swipeActionsConfigJson = o.optString("swipeActionsConfigJson", "")
+                swipeActionsConfigJson = o.optString("swipeActionsConfigJson", ""),
+                nowPlayingButtonsConfigJson = o.optString("nowPlayingButtonsConfigJson", ""),
+                libraryDensityByTabJson = o.optString("libraryDensityByTabJson", ""),
+                smartEqPresetEnabled = o.optBoolean("smartEqPresetEnabled", false),
+                smartEqFallbackPresetId = o.optString("smartEqFallbackPresetId", "flat"),
+                autoCheckUpdatesEnabled = o.optBoolean("autoCheckUpdatesEnabled", true)
             )
         }
     }

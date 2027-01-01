@@ -13,17 +13,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -51,6 +53,8 @@ import com.example.core.designsystem.segmentedCardShape
 import com.example.core.designsystem.sonoraHeavyWeight
 import com.example.core.library.sorting.SongMetadataDisplayConfig
 import com.example.core.library.sorting.SongMetadataField
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 
 /**
  * Interactive studio sheet allowing users to pick and reorder any combination
@@ -394,77 +398,81 @@ private fun MetadataSlotEditor(
             }
 
             if (selectedFields.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    selectedFields.forEachIndexed { idx, field ->
-                        Surface(
-                            shape = segmentedCardShape(idx, selectedFields.size, outerCorner = 18.dp, innerCorner = 6.dp),
-                            color = cs.secondaryContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("metadata_order_${slotKey}_${field.id}")
-                        ) {
-                            Row(
+                val fieldListState = rememberLazyListState()
+                val fieldReorderState = rememberReorderableLazyListState(fieldListState) { from, to ->
+                    val delta = to.index - from.index
+                    if (delta != 0) onMoveField(from.index, delta)
+                }
+                val listHeight = (selectedFields.size * 58 + (selectedFields.size - 1) * 4).coerceAtMost(340).dp
+                LazyColumn(
+                    state = fieldListState,
+                    userScrollEnabled = false,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp, max = listHeight),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    itemsIndexed(selectedFields, key = { _, f -> f.id }) { idx, field ->
+                        ReorderableItem(fieldReorderState, key = field.id) { isDragging ->
+                            Surface(
+                                shape = segmentedCardShape(idx, selectedFields.size, outerCorner = 18.dp, innerCorner = 6.dp),
+                                color = cs.secondaryContainer,
+                                shadowElevation = if (isDragging) 6.dp else 0.dp,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .testTag("metadata_order_${slotKey}_${field.id}")
                             ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = cs.primary,
-                                    modifier = Modifier.size(22.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = "${idx + 1}",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = cs.onPrimary
+                                    IconButton(
+                                        onClick = {},
+                                        modifier = Modifier.draggableHandle().testTag("metadata_drag_${slotKey}_${field.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DragHandle,
+                                            contentDescription = "Drag to reorder ${field.label}",
+                                            tint = cs.onSecondaryContainer.copy(alpha = 0.72f)
                                         )
                                     }
-                                }
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = field.label,
-                                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        color = cs.onSecondaryContainer,
-                                        maxLines = 1
-                                    )
-                                    Text(
-                                        text = field.shortExample,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = cs.onSecondaryContainer.copy(alpha = 0.72f),
-                                        maxLines = 1
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onMoveField(idx, -1) },
-                                    enabled = idx > 0,
-                                    modifier = Modifier.testTag("metadata_up_${slotKey}_${field.id}")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ArrowUpward,
-                                        contentDescription = "Move ${field.label} up"
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onMoveField(idx, 1) },
-                                    enabled = idx < selectedFields.lastIndex,
-                                    modifier = Modifier.testTag("metadata_down_${slotKey}_${field.id}")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ArrowDownward,
-                                        contentDescription = "Move ${field.label} down"
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onToggleField(field) },
-                                    modifier = Modifier.testTag("metadata_remove_${slotKey}_${field.id}")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Remove ${field.label}"
-                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = cs.primary,
+                                        modifier = Modifier.size(22.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = "${idx + 1}",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = cs.onPrimary
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = field.label,
+                                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = cs.onSecondaryContainer,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = field.shortExample,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.onSecondaryContainer.copy(alpha = 0.72f),
+                                            maxLines = 1
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onToggleField(field) },
+                                        modifier = Modifier.testTag("metadata_remove_${slotKey}_${field.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Remove ${field.label}"
+                                        )
+                                    }
                                 }
                             }
                         }

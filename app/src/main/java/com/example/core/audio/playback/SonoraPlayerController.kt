@@ -82,6 +82,7 @@ class SonoraPlayerController(
     private var originalUnshuffledQueue: List<QueueItem> = emptyList()
     private var randomShuffleActive: Boolean = false
     private var smartShuffleActive: Boolean = false
+    private var lastActiveShuffleMode: SonoraShuffleMode = SonoraShuffleMode.RANDOM
     private var customRepeatMode: SonoraRepeatMode? = null
     private var repeatNCount: Int = 3
     private var repeatRemaining: Int = 3
@@ -467,6 +468,7 @@ class SonoraPlayerController(
             randomShuffleActive -> QueueOperations.buildRandomShuffleOrder(queueItems, safeStart)
             else -> queueItems
         }
+        originalUnshuffledQueue = queueItems
         val finalStart = if (smartShuffleActive || randomShuffleActive) 0 else safeStart
         seekHold.clear()
         mc.shuffleModeEnabled = false
@@ -812,20 +814,47 @@ class SonoraPlayerController(
     }
 
     fun cycleShuffle() {
+        toggleShuffle()
+    }
+
+    /**
+     * Single-tap shuffle toggle: switches between OFF and [lastActiveShuffleMode].
+     * Turning OFF restores [originalUnshuffledQueue] while keeping added/removed items
+     * and the currently playing track active.
+     */
+    fun toggleShuffle() {
+        val currentMode = _state.value.shuffleMode
+        if (currentMode != SonoraShuffleMode.OFF) {
+            lastActiveShuffleMode = currentMode
+            setShuffleMode(SonoraShuffleMode.OFF)
+        } else {
+            val target = if (lastActiveShuffleMode == SonoraShuffleMode.OFF) {
+                SonoraShuffleMode.RANDOM
+            } else {
+                lastActiveShuffleMode
+            }
+            setShuffleMode(target)
+        }
+    }
+
+    fun setShuffleMode(target: SonoraShuffleMode) {
         val mc = controller ?: return
         val current = _state.value.queue
         val curIdx = mc.currentMediaItemIndex.coerceIn(0, (current.size - 1).coerceAtLeast(0))
         val activeItem = current.getOrNull(curIdx)
-        val next = _state.value.shuffleMode.next()
 
         // Snapshot original order the first time shuffle turns ON
-        if (!randomShuffleActive && !smartShuffleActive && current.isNotEmpty() && next != SonoraShuffleMode.OFF) {
+        if (!randomShuffleActive && !smartShuffleActive && current.isNotEmpty() && target != SonoraShuffleMode.OFF) {
             if (originalUnshuffledQueue.isEmpty() || originalUnshuffledQueue.size != current.size) {
                 originalUnshuffledQueue = current
             }
         }
 
-        when (next) {
+        if (target != SonoraShuffleMode.OFF) {
+            lastActiveShuffleMode = target
+        }
+
+        when (target) {
             SonoraShuffleMode.OFF -> {
                 randomShuffleActive = false
                 smartShuffleActive = false

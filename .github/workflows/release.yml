@@ -83,11 +83,26 @@ jobs:
       - name: Build signed release APK (${{ matrix.abi }})
         run: |
           set -euo pipefail
+          VERSION_LABEL="${GITHUB_REF_NAME}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.release_tag }}" ]; then
+            VERSION_LABEL="${{ inputs.release_tag }}"
+          fi
+          CLEAN_VER="${VERSION_LABEL#v}"
+          VERSION_ARGS=()
+          if [[ "${CLEAN_VER}" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+            MAJ="${BASH_REMATCH[1]}"
+            MIN="${BASH_REMATCH[2]}"
+            PAT="${BASH_REMATCH[3]}"
+            VC=$(( 10#${MAJ} * 10000 + 10#${MIN} * 100 + 10#${PAT} ))
+            VN="${MAJ}.${MIN}.${PAT}"
+            VERSION_ARGS+=("-PsonataVersionName=${VN}" "-PsonataVersionCode=${VC}")
+            echo "Derived version: ${VN} (versionCode=${VC}) from ${VERSION_LABEL}"
+          fi
           GRADLE_CMD="gradle"
           if [ -x ./gradlew ]; then
             GRADLE_CMD="./gradlew"
           fi
-          "${GRADLE_CMD}" :app:assembleRelease -PtargetAbi="${{ matrix.abi }}" --no-daemon --stacktrace
+          "${GRADLE_CMD}" :app:assembleRelease -PtargetAbi="${{ matrix.abi }}" "${VERSION_ARGS[@]}" --no-daemon --stacktrace
 
       - name: Verify APK signature and package output
         id: pkg

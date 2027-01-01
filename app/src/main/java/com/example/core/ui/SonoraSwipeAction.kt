@@ -147,20 +147,71 @@ fun SonoraSwipeRowContainer(
     val thresholdPx = with(density) { 84.dp.toPx() }
     val maxDragPx = with(density) { 128.dp.toPx() }
     val offsetX = remember { Animatable(0f) }
+    var rawDragX by remember { mutableStateOf(0f) }
+    var isDragging by remember { mutableStateOf(false) }
     var crossed by remember { mutableStateOf(false) }
+    var settleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            settleJob?.cancel()
+            rawDragX = 0f
+            isDragging = false
+            crossed = false
+        }
+    }
+
+    fun applyRubberBand(raw: Float, minEnabled: Boolean, maxEnabled: Boolean): Float {
+        val clampedDir = when {
+            raw > 0f && !maxEnabled -> 0f
+            raw < 0f && !minEnabled -> 0f
+            else -> raw
+        }
+        val mag = abs(clampedDir)
+        if (mag <= thresholdPx) return clampedDir
+        val excess = mag - thresholdPx
+        val damped = thresholdPx + (maxDragPx - thresholdPx) * (1f - kotlin.math.exp(-excess / (thresholdPx * 0.9f)))
+        return if (clampedDir >= 0f) damped.coerceAtMost(maxDragPx) else -damped.coerceAtMost(maxDragPx)
+    }
+
+    fun settleToRest() {
+        isDragging = false
+        crossed = false
+        rawDragX = 0f
+        settleJob?.cancel()
+        settleJob = scope.launch {
+            offsetX.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = 0.55f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+            // Guarantee exact resting position after spring finishes
+            if (offsetX.value != 0f) offsetX.snapTo(0f)
+        }
+    }
 
     val draggableState = rememberDraggableState { delta ->
-        val raw = offsetX.value + delta
-        val minBound = if (leftEnabled) -maxDragPx else 0f
-        val maxBound = if (rightEnabled) maxDragPx else 0f
-        // Soft rubber-band resistance beyond threshold
-        val clamped = raw.coerceIn(minBound, maxBound)
-        val nowCrossed = abs(clamped) >= thresholdPx
+        if (!isDragging) {
+            settleJob?.cancel()
+            isDragging = true
+            rawDragX = offsetX.value
+        }
+        rawDragX += delta
+        val damped = applyRubberBand(rawDragX, minEnabled = leftEnabled, maxEnabled = rightEnabled)
+        val nowCrossed = abs(damped) >= thresholdPx
         if (nowCrossed && !crossed) {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
         crossed = nowCrossed
-        scope.launch { offsetX.snapTo(clamped) }
+        // Cancel any previous snap before issuing the latest one so nothing runs after onDragStopped
+        settleJob?.cancel()
+        settleJob = scope.launch {
+            if (isDragging) {
+                offsetX.snapTo(damped)
+            }
+        }
     }
 
     val cur = offsetX.value
@@ -228,23 +279,25 @@ fun SonoraSwipeRowContainer(
                 .draggable(
                     state = draggableState,
                     orientation = Orientation.Horizontal,
+                    onDragStarted = {
+                        settleJob?.cancel()
+                        isDragging = true
+                        rawDragX = offsetX.value
+                    },
                     onDragStopped = {
-                        val finalOffset = offsetX.value
+                        val finalOffset = if (isDragging) {
+                            applyRubberBand(rawDragX, minEnabled = leftEnabled, maxEnabled = rightEnabled)
+                        } else {
+                            offsetX.value
+                        }
                         val hitRight = rightEnabled && finalOffset >= thresholdPx
                         val hitLeft = leftEnabled && finalOffset <= -thresholdPx
-                        crossed = false
                         if (hitRight) {
                             onTriggerRight()
                         } else if (hitLeft) {
                             onTriggerLeft()
                         }
-                        offsetX.animateTo(
-                            targetValue = 0f,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMediumLow
-                            )
-                        )
+                        settleToRest()
                     }
                 )
         ) {

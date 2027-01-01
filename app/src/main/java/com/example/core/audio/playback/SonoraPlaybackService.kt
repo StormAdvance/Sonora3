@@ -496,19 +496,7 @@ class SonoraPlaybackService : MediaLibraryService() {
             while (isActive) {
                 delay(250L)
                 if (!player.isPlaying) continue
-                // Enforce custom track trimEndMs if set for the active track
-                if (activeTrimEndMs > 0L && activeTrimEndMs > activeTrimStartMs + 500L) {
-                    val curPos = player.currentPosition
-                    if (curPos >= activeTrimEndMs) {
-                        activeTrimEndMs = 0L // guard double skip
-                        if (player.hasNextMediaItem()) {
-                            player.seekToNextMediaItem()
-                        } else {
-                            player.pause()
-                        }
-                        continue
-                    }
-                }
+                // Trim start/end playback enforcement removed; stored values remain intact in Room.
                 if (!isCrossfadeActive() || crossfadeJob?.isActive == true) continue
                 val dur = player.duration
                 if (dur <= 3_000L || !player.hasNextMediaItem()) continue
@@ -981,23 +969,9 @@ class SonoraPlaybackService : MediaLibraryService() {
     }
 
     private fun loadAndApplyTrimPoints(item: QueueItem?) {
+        // Trim start/end playback enforcement removed; stored database values are preserved untouched.
         activeTrimStartMs = 0L
         activeTrimEndMs = 0L
-        val fp = item?.fingerprint.orEmpty()
-        val instId = item?.instanceId ?: -1L
-        if (fp.isBlank()) return
-        serviceScope.launch {
-            val state = withContext(Dispatchers.IO) {
-                runCatching { database.personalStateDao().observeState(fp).first() }.getOrNull()
-            } ?: return@launch
-            if (activeTrackItem?.instanceId != instId) return@launch
-            activeTrimStartMs = state.trimStartMs.coerceAtLeast(0L)
-            activeTrimEndMs = state.trimEndMs.coerceAtLeast(0L)
-            if (activeTrimStartMs > 0L && trimEnforcedForInstanceId != instId && player.currentPosition < activeTrimStartMs) {
-                trimEnforcedForInstanceId = instId
-                player.seekTo(activeTrimStartMs)
-            }
-        }
     }
 
     private fun registerShakeSensorIfNeeded() {

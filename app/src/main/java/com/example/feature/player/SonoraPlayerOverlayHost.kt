@@ -89,6 +89,7 @@ fun SonoraPlayerOverlayHost(
     onTransitionStateChanged: (progressProvider: () -> Float, travelPx: Float) -> Unit,
     onPlayerCoveringChanged: (Boolean) -> Unit = {},
     lyricsOpenRequestCounter: Int = 0,
+    editButtonsRequestCounter: Int = 0,
     modifier: Modifier = Modifier
 ) {
     SideEffect {
@@ -490,7 +491,35 @@ fun SonoraPlayerOverlayHost(
             if (currentFingerprint.isNotBlank()) {
                 viewModel.addTrackNoteWithPhoto(currentFingerprint, body, ts, photoUri)
             }
-        }
+        },
+        onSetShuffleMode = viewModel::setShuffleMode,
+        buttonsConfig = settings.nowPlayingButtonsConfig,
+        editButtonsRequestCounter = editButtonsRequestCounter,
+        onUpdateButtonsConfig = viewModel::setNowPlayingButtonsConfig,
+        onAddToCanvasCurrent = { qi ->
+            viewModel.addItemsToCanvas(
+                listOf(
+                    com.example.core.ui.CanvasAddRequest(
+                        type = com.example.core.library.data.db.CanvasItemType.SONG,
+                        stableRef = qi.fingerprint,
+                        title = qi.title,
+                        subtitle = qi.artist.ifBlank { "Unknown artist" },
+                        artUri = qi.contentUri,
+                        artFilePath = qi.filePath,
+                        artAlbumId = qi.albumId
+                    )
+                )
+            ) {
+                scope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar("Added \"${qi.title}\" to Canvas", duration = SnackbarDuration.Short)
+                }
+            }
+        },
+        playbackSpeed = settings.audioPreferences.speed,
+        pitchSemitones = settings.audioPreferences.pitchSemitones,
+        linkSpeedAndPitch = settings.audioPreferences.linkSpeedAndPitch,
+        onSetPlaybackParams = viewModel::setPlaybackParams
     )
 }
 

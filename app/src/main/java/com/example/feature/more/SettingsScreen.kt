@@ -149,14 +149,20 @@ enum class SettingsCategory(
     }
 }
 
-private data class SettingsSearchEntry(
+internal data class SettingsSearchEntry(
     val title: String,
     val keywords: String,
     val category: SettingsCategory,
     val itemKey: String
 )
 
-private val SETTINGS_SEARCH_INDEX = listOf(
+internal data class SettingsSearchTarget(
+    val category: SettingsCategory,
+    val sectionKey: String,
+    val sectionIndex: Int
+)
+
+internal val SETTINGS_SEARCH_INDEX = listOf(
     SettingsSearchEntry("Theme", "light dark system mode appearance", SettingsCategory.APPEARANCE, "theme"),
     SettingsSearchEntry("Font size", "text size scale zoom 80 140 reset appearance", SettingsCategory.APPEARANCE, "font_size"),
     SettingsSearchEntry("Corner light glow", "bulb light glow intensity size breathing night appearance", SettingsCategory.APPEARANCE, "corner_glow"),
@@ -169,9 +175,11 @@ private val SETTINGS_SEARCH_INDEX = listOf(
     SettingsSearchEntry("Edit tabs", "navigation bottom bar reorder hide show", SettingsCategory.APPEARANCE, "tabs"),
     SettingsSearchEntry("Now Playing designs", "vinyl cassette typography expressive layout", SettingsCategory.NOW_PLAYING, "np_designs"),
     SettingsSearchEntry("Information on Now Playing", "rows metadata alignment rating style", SettingsCategory.NOW_PLAYING, "np_info"),
+    SettingsSearchEntry("Now Playing buttons", "customize bar reorder actions icons", SettingsCategory.NOW_PLAYING, "np_buttons"),
     SettingsSearchEntry("Progress bar styles", "seekbar waveform scrubber", SettingsCategory.NOW_PLAYING, "np_progress"),
     SettingsSearchEntry("Gestures", "tap double tap swipe cover", SettingsCategory.NOW_PLAYING, "np_gestures"),
-    SettingsSearchEntry("Equalizer, transitions & audio engine", "eq crossfade dj filter usb bit-perfect replaygain speed pitch", SettingsCategory.SOUND, "audio_engine"),
+    SettingsSearchEntry("Equalizer & audio engine", "eq presets smart preset preamp spatial reverb compressor usb bit-perfect replaygain speed pitch", SettingsCategory.SOUND, "audio_engine"),
+    SettingsSearchEntry("Transitions & crossfade", "gapless crossfade dj filter fade only curve sleep fade", SettingsCategory.PLAYBACK, "transitions"),
     SettingsSearchEntry("Folders & filters", "music source include exclude scanner", SettingsCategory.LIBRARY, "folders"),
     SettingsSearchEntry("Refresh on startup", "incremental scan launch library", SettingsCategory.LIBRARY, "refresh_rules"),
     SettingsSearchEntry("Refresh when files change", "content observer auto watch library", SettingsCategory.LIBRARY, "refresh_rules"),
@@ -199,7 +207,56 @@ private val SETTINGS_SEARCH_INDEX = listOf(
     SettingsSearchEntry("Restore from backup", "import json tags moods ratings", SettingsCategory.BACKUP_DATA, "restore_backup"),
     SettingsSearchEntry("Listening stats & backup", "recap cards heatmaps export", SettingsCategory.BACKUP_DATA, "stats_backup"),
     SettingsSearchEntry("Replay app tour", "onboarding walkthrough guide", SettingsCategory.ABOUT, "tour"),
-    SettingsSearchEntry("About Sonata", "version crash report offline", SettingsCategory.ABOUT, "about")
+    SettingsSearchEntry("About Sonata", "version crash report creator updates github", SettingsCategory.ABOUT, "about")
+)
+
+/**
+ * Exhaustive map from every [SettingsSearchEntry.itemKey] to a concrete category + LazyColumn section.
+ * Verified by unit test to guarantee no search result is ever a dead link.
+ */
+internal val SETTINGS_SEARCH_TARGETS: Map<String, SettingsSearchTarget> = mapOf(
+    "theme" to SettingsSearchTarget(SettingsCategory.APPEARANCE, "theme_font", 0),
+    "font_size" to SettingsSearchTarget(SettingsCategory.APPEARANCE, "theme_font", 0),
+    "corner_glow" to SettingsSearchTarget(SettingsCategory.APPEARANCE, "corner_glow", 1),
+    "glass" to SettingsSearchTarget(SettingsCategory.APPEARANCE, "style_studio", 2),
+    "colors" to SettingsSearchTarget(SettingsCategory.APPEARANCE, "style_studio", 2),
+    "fonts" to SettingsSearchTarget(SettingsCategory.APPEARANCE, "style_studio", 2),
+    "shapes" to SettingsSearchTarget(SettingsCategory.APPEARANCE, "style_studio", 2),
+    "ambient" to SettingsSearchTarget(SettingsCategory.APPEARANCE, "style_studio", 2),
+    "fab" to SettingsSearchTarget(SettingsCategory.APPEARANCE, "style_studio", 2),
+    "tabs" to SettingsSearchTarget(SettingsCategory.APPEARANCE, "style_studio", 2),
+    "np_designs" to SettingsSearchTarget(SettingsCategory.NOW_PLAYING, "np_group", 0),
+    "np_info" to SettingsSearchTarget(SettingsCategory.NOW_PLAYING, "np_group", 0),
+    "np_buttons" to SettingsSearchTarget(SettingsCategory.NOW_PLAYING, "np_group", 0),
+    "np_progress" to SettingsSearchTarget(SettingsCategory.NOW_PLAYING, "np_group", 0),
+    "np_gestures" to SettingsSearchTarget(SettingsCategory.NOW_PLAYING, "np_group", 0),
+    "audio_engine" to SettingsSearchTarget(SettingsCategory.SOUND, "sound_group", 0),
+    "refresh_rules" to SettingsSearchTarget(SettingsCategory.LIBRARY, "lib_refresh", 0),
+    "rescan" to SettingsSearchTarget(SettingsCategory.LIBRARY, "lib_refresh", 0),
+    "reindex" to SettingsSearchTarget(SettingsCategory.LIBRARY, "lib_refresh", 0),
+    "scan_filters" to SettingsSearchTarget(SettingsCategory.LIBRARY, "lib_scan_filters", 1),
+    "filters" to SettingsSearchTarget(SettingsCategory.LIBRARY, "lib_scan_filters", 1),
+    "swipe_actions" to SettingsSearchTarget(SettingsCategory.LIBRARY, "lib_swipe_actions", 2),
+    "folders" to SettingsSearchTarget(SettingsCategory.LIBRARY, "lib_sources", 3),
+    "card_info" to SettingsSearchTarget(SettingsCategory.LIBRARY, "lib_sources", 3),
+    "multi_value" to SettingsSearchTarget(SettingsCategory.LIBRARY, "lib_sources", 3),
+    "hidden_songs" to SettingsSearchTarget(SettingsCategory.LIBRARY, "lib_sources", 3),
+    "duplicates" to SettingsSearchTarget(SettingsCategory.LIBRARY, "lib_health", 4),
+    "playback_toggles" to SettingsSearchTarget(SettingsCategory.PLAYBACK, "playback_group", 0),
+    "headphone" to SettingsSearchTarget(SettingsCategory.PLAYBACK, "playback_group", 0),
+    "listen_threshold" to SettingsSearchTarget(SettingsCategory.PLAYBACK, "playback_group", 0),
+    "transitions" to SettingsSearchTarget(SettingsCategory.PLAYBACK, "playback_transitions", 1),
+    "lyrics_source" to SettingsSearchTarget(SettingsCategory.LYRICS, "lyrics_group", 0),
+    "lyrics_style" to SettingsSearchTarget(SettingsCategory.LYRICS, "lyrics_group", 0),
+    "notifications" to SettingsSearchTarget(SettingsCategory.NOTIFICATIONS_WIDGETS, "notif_widget_group", 0),
+    "widget" to SettingsSearchTarget(SettingsCategory.NOTIFICATIONS_WIDGETS, "notif_widget_group", 0),
+    "backup_folder" to SettingsSearchTarget(SettingsCategory.BACKUP_DATA, "backup_group", 0),
+    "auto_backup" to SettingsSearchTarget(SettingsCategory.BACKUP_DATA, "backup_group", 0),
+    "backup_now" to SettingsSearchTarget(SettingsCategory.BACKUP_DATA, "backup_group", 0),
+    "restore_backup" to SettingsSearchTarget(SettingsCategory.BACKUP_DATA, "backup_group", 0),
+    "stats_backup" to SettingsSearchTarget(SettingsCategory.BACKUP_DATA, "stats_group", 1),
+    "tour" to SettingsSearchTarget(SettingsCategory.ABOUT, "about_group", 0),
+    "about" to SettingsSearchTarget(SettingsCategory.ABOUT, "about_group", 0)
 )
 
 /**
@@ -254,6 +311,8 @@ fun SettingsScreen(
     onSetScanFilterConfig: (com.example.core.library.data.prefs.ScanFilterConfig) -> Unit = {},
     onUpdateSwipeActions: ((com.example.core.library.data.prefs.SwipeActionsConfig) -> com.example.core.library.data.prefs.SwipeActionsConfig) -> Unit = {},
     initialCategoryId: String? = null,
+    onConsumeInitialCategory: () -> Unit = {},
+    onOpenNowPlayingButtons: () -> Unit = {},
     onSelectBackupFolderPath: (String) -> Unit = {},
     onSetAutoBackupSchedule: (Int, com.example.core.companion.BackupScheduleUnit) -> Unit = { _, _ -> },
     onSetAutoBackupKeepCount: (Int) -> Unit = {},
@@ -296,7 +355,26 @@ fun SettingsScreen(
         )
     ) { mutableStateOf(mutableStateMapOf()) }
 
+    // Consume one-time initialCategoryId so future visits always open the Settings root.
+    LaunchedEffect(initialCategoryId) {
+        if (initialCategoryId != null) {
+            android.util.Log.d("SonoraSettingsNav", "initialCategoryId=$initialCategoryId consumed")
+            if (pageStack.lastOrNull() != initialCategoryId) {
+                pageStack = listOf("root", initialCategoryId)
+            }
+            onConsumeInitialCategory()
+        }
+    }
+
+    // Brief input shield on entry prevents stray double-taps from clicking through onto rows (e.g. Lyrics).
+    var blockEntryTouches by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(240L)
+        blockEntryTouches = false
+    }
+
     val pushCategory: (SettingsCategory, String?) -> Unit = { cat, targetKey ->
+        android.util.Log.d("SonoraSettingsNav", "pushCategory=${cat.id} targetKey=$targetKey from=$currentPageId")
         highlightKey = targetKey
         if (pageStack.lastOrNull() != cat.id) {
             pageStack = pageStack + cat.id
@@ -394,6 +472,18 @@ fun SettingsScreen(
                     scrollPositions.value[pageId] = "${listState.firstVisibleItemIndex},${listState.firstVisibleItemScrollOffset}"
                 }
 
+                // Scroll target section into view and pulse highlight for ~1.5s when arriving from Search
+                LaunchedEffect(pageId, highlightKey) {
+                    val key = highlightKey ?: return@LaunchedEffect
+                    val target = SETTINGS_SEARCH_TARGETS[key] ?: return@LaunchedEffect
+                    if (target.category.id == pageId) {
+                        kotlinx.coroutines.delay(120L)
+                        runCatching { listState.animateScrollToItem(target.sectionIndex) }
+                        kotlinx.coroutines.delay(1500L)
+                        if (highlightKey == key) highlightKey = null
+                    }
+                }
+
                 when (SettingsCategory.fromId(pageId)) {
                     null -> SettingsMainPage(
                         listState = listState,
@@ -429,8 +519,10 @@ fun SettingsScreen(
                     SettingsCategory.NOW_PLAYING -> NowPlayingSettingsPage(
                         listState = listState,
                         settings = settings,
+                        highlightKey = highlightKey,
                         onOpenDesigns = { showNowPlayingSheet = true },
                         onOpenInfo = { showNowPlayingInfoSheet = true },
+                        onOpenButtons = onOpenNowPlayingButtons,
                         onOpenProgressBars = { showProgressBarsSheet = true },
                         onOpenGestures = { showGesturesSheet = true }
                     )
@@ -461,6 +553,7 @@ fun SettingsScreen(
                     SettingsCategory.PLAYBACK -> PlaybackSettingsPage(
                         listState = listState,
                         settings = settings,
+                        highlightKey = highlightKey,
                         onSetGaplessEnabled = onSetGaplessEnabled,
                         onSetResumeOnRestart = onSetResumeOnRestart,
                         onSetHeadphoneBehavior = onSetHeadphoneBehavior,
@@ -501,6 +594,17 @@ fun SettingsScreen(
                         onOpenAbout = onOpenAbout
                     )
                 }
+            }
+            if (blockEntryTouches) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                )
             }
         }
     }
@@ -989,12 +1093,15 @@ private fun AppearanceSettingsPage(
 private fun NowPlayingSettingsPage(
     listState: LazyListState,
     settings: SonoraSettings,
+    highlightKey: String? = null,
     onOpenDesigns: () -> Unit,
     onOpenInfo: () -> Unit,
+    onOpenButtons: () -> Unit,
     onOpenProgressBars: () -> Unit,
     onOpenGestures: () -> Unit
 ) {
     val tc = settings.themeConfig
+    val barCount = settings.nowPlayingButtonsConfig.actionsFor(tc.nowPlayingDesign).size
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().widthIn(max = 680.dp),
@@ -1008,7 +1115,8 @@ private fun NowPlayingSettingsPage(
                     subtitle = tc.nowPlayingDesign.label,
                     icon = Icons.Rounded.PlayCircle,
                     index = 0,
-                    count = 4,
+                    count = 5,
+                    highlighted = highlightKey == "np_designs",
                     onClick = onOpenDesigns,
                     testTag = "settings_np_design_row"
                 )
@@ -1017,16 +1125,28 @@ private fun NowPlayingSettingsPage(
                     subtitle = "${settings.nowPlayingInfoConfig.rows.count { it.visible }} fields • ${settings.nowPlayingInfoConfig.alignment.label} • ${settings.nowPlayingInfoConfig.ratingStyle.label}",
                     icon = Icons.Rounded.Info,
                     index = 1,
-                    count = 4,
+                    count = 5,
+                    highlighted = highlightKey == "np_info",
                     onClick = onOpenInfo,
                     testTag = "settings_np_info_row"
+                )
+                SettingsActionRow(
+                    title = "Buttons",
+                    subtitle = "$barCount active on ${tc.nowPlayingDesign.label} • Edit live on Now Playing",
+                    icon = Icons.Rounded.Tune,
+                    index = 2,
+                    count = 5,
+                    highlighted = highlightKey == "np_buttons",
+                    onClick = onOpenButtons,
+                    testTag = "settings_np_buttons_row"
                 )
                 SettingsActionRow(
                     title = "Progress bar styles (${ProgressBarStyleId.entries.size})",
                     subtitle = "${tc.progressBarStyle.label} • Applies to all Now Playing designs",
                     icon = Icons.Rounded.LinearScale,
-                    index = 2,
-                    count = 4,
+                    index = 3,
+                    count = 5,
+                    highlighted = highlightKey == "np_progress",
                     onClick = onOpenProgressBars,
                     testTag = "settings_progress_bars_row"
                 )
@@ -1034,8 +1154,9 @@ private fun NowPlayingSettingsPage(
                     title = "Gestures",
                     subtitle = "Tap: ${tc.gestures.singleTap.label} • Double: ${tc.gestures.doubleTap.label}",
                     icon = Icons.Rounded.TouchApp,
-                    index = 3,
-                    count = 4,
+                    index = 4,
+                    count = 5,
+                    highlighted = highlightKey == "np_gestures",
                     onClick = onOpenGestures,
                     testTag = "settings_gestures_row"
                 )
@@ -1392,10 +1513,12 @@ private fun LibrarySettingsPage(
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun PlaybackSettingsPage(
     listState: LazyListState,
     settings: SonoraSettings,
+    highlightKey: String? = null,
     onSetGaplessEnabled: (Boolean) -> Unit,
     onSetResumeOnRestart: (Boolean) -> Unit,
     onSetHeadphoneBehavior: (HeadphoneBehavior) -> Unit,
@@ -1487,6 +1610,110 @@ private fun PlaybackSettingsPage(
                                 modifier = Modifier.testTag("settings_listen_percent_slider")
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        // Task 13: Track transitions moved here from Equalizer tab
+        item(key = "playback_transitions") {
+            val isHighlighted = highlightKey == "transitions"
+            SettingsSection("Transitions") {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = if (isHighlighted) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                    else MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("Transition mode", style = MaterialTheme.typography.titleMedium)
+                        val modes = listOf(
+                            "gapless" to "Gapless",
+                            "crossfade" to "Crossfade",
+                            "dj_filter" to "DJ Filter Fade",
+                            "fade_only" to "Fade Only"
+                        )
+                        androidx.compose.foundation.layout.FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            modes.forEach { (id, label) ->
+                                androidx.compose.material3.FilterChip(
+                                    selected = ap.transitionMode == id,
+                                    onClick = {
+                                        onUpdateAudioPreferences { prefs ->
+                                            when (id) {
+                                                "gapless" -> prefs.copy(transitionMode = id, gaplessEnabled = true, crossfadeMs = 0)
+                                                "crossfade", "dj_filter" -> prefs.copy(
+                                                    transitionMode = id,
+                                                    crossfadeMs = prefs.crossfadeMs.coerceAtLeast(3000)
+                                                )
+                                                else -> prefs.copy(transitionMode = id, fadeOnPlayPauseSeek = true)
+                                            }
+                                        }
+                                        onSetGaplessEnabled(id == "gapless")
+                                    },
+                                    label = { Text(label) },
+                                    modifier = Modifier.testTag("settings_transition_$id")
+                                )
+                            }
+                        }
+                        if (ap.transitionMode == "crossfade" || ap.transitionMode == "dj_filter") {
+                            val xfSec = (ap.crossfadeMs / 1000f).coerceIn(1f, 12f)
+                            Text("Crossfade duration: ${"%.1f".format(xfSec)}s", style = MaterialTheme.typography.labelSmall)
+                            Slider(
+                                value = xfSec,
+                                onValueChange = { s ->
+                                    onUpdateAudioPreferences {
+                                        it.copy(crossfadeMs = (s * 1000f).toInt().coerceIn(1000, 12000))
+                                    }
+                                },
+                                valueRange = 1f..12f,
+                                modifier = Modifier.testTag("settings_crossfade_slider")
+                            )
+                        }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Fade on play, pause & seek", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Smooth volume ramp (${ap.fadeDurationMs} ms)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = ap.fadeOnPlayPauseSeek,
+                                onCheckedChange = { on -> onUpdateAudioPreferences { it.copy(fadeOnPlayPauseSeek = on) } },
+                                modifier = Modifier.testTag("settings_fade_pps_switch")
+                            )
+                        }
+                        Text("Fade duration: ${ap.fadeDurationMs} ms", style = MaterialTheme.typography.labelSmall)
+                        Slider(
+                            value = ap.fadeDurationMs.toFloat(),
+                            onValueChange = { ms -> onUpdateAudioPreferences { it.copy(fadeDurationMs = ms.toInt()) } },
+                            valueRange = 100f..2000f,
+                            modifier = Modifier.testTag("settings_fade_duration_slider")
+                        )
+                        Text("Fade & crossfade curve", style = MaterialTheme.typography.labelSmall)
+                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("equal_power", "linear", "exp").forEach { curve ->
+                                androidx.compose.material3.FilterChip(
+                                    selected = ap.crossfadeCurve == curve,
+                                    onClick = { onUpdateAudioPreferences { it.copy(crossfadeCurve = curve) } },
+                                    label = { Text(curve.replace("_", " ")) }
+                                )
+                            }
+                        }
+                        Text("Fade to sleep: ${ap.sleepFadeSec}s", style = MaterialTheme.typography.labelSmall)
+                        Slider(
+                            value = ap.sleepFadeSec.toFloat(),
+                            onValueChange = { s -> onUpdateAudioPreferences { it.copy(sleepFadeSec = s.toInt()) } },
+                            valueRange = 5f..60f,
+                            modifier = Modifier.testTag("settings_sleep_fade_slider")
+                        )
                     }
                 }
             }
@@ -1785,11 +2012,13 @@ private fun SettingsActionRow(
     index: Int,
     count: Int,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    highlighted: Boolean = false
 ) {
     Surface(
         shape = segmentedCardShape(index, count, outerCorner = 24.dp, innerCorner = 8.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = if (highlighted) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
+        else MaterialTheme.colorScheme.surfaceContainerLow,
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()

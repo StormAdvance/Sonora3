@@ -13,10 +13,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -57,6 +57,8 @@ import com.example.core.library.sorting.RatingDisplayStyle
 import com.example.feature.player.NowPlayingCallbacks
 import com.example.feature.player.NowPlayingInfoBlock
 import com.example.feature.player.NowPlayingMetaPreview
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 
 /**
  * Settings sheet for "Information on Now Playing" (Part 5).
@@ -222,75 +224,76 @@ fun NowPlayingInfoSettingsSheet(
                 }
             }
 
+            val infoListState = rememberLazyListState()
+            val infoReorderState = rememberReorderableLazyListState(infoListState) { from, to ->
+                if (from.index in activeRows.indices && to.index in activeRows.indices) {
+                    val next = activeRows.toMutableList()
+                    val moved = next.removeAt(from.index)
+                    next.add(to.index, moved)
+                    updateActiveRows(next)
+                }
+            }
             LazyColumn(
+                state = infoListState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 320.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 itemsIndexed(activeRows, key = { _, r -> r.field.id }) { idx, row ->
-                    Surface(
-                        shape = segmentedCardShape(idx, activeRows.size, 18.dp, 6.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ReorderableItem(infoReorderState, key = row.field.id) { isDragging ->
+                        Surface(
+                            shape = segmentedCardShape(idx, activeRows.size, 18.dp, 6.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shadowElevation = if (isDragging) 6.dp else 0.dp,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = row.field.label,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    maxLines = 1
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    InfoTextSize.entries.forEach { sz ->
-                                        FilterChip(
-                                            selected = row.textSize == sz,
-                                            onClick = {
-                                                val next = activeRows.toMutableList()
-                                                next[idx] = row.copy(textSize = sz)
-                                                updateActiveRows(next)
-                                            },
-                                            label = { Text(sz.label.take(1)) }
-                                        )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                IconButton(
+                                    onClick = {},
+                                    modifier = Modifier.draggableHandle()
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.DragHandle,
+                                        contentDescription = "Drag to reorder ${row.field.label}",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = row.field.label,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        maxLines = 1
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        InfoTextSize.entries.forEach { sz ->
+                                            FilterChip(
+                                                selected = row.textSize == sz,
+                                                onClick = {
+                                                    val next = activeRows.toMutableList()
+                                                    next[idx] = row.copy(textSize = sz)
+                                                    updateActiveRows(next)
+                                                },
+                                                label = { Text(sz.label.take(1)) }
+                                            )
+                                        }
                                     }
                                 }
+                                Switch(
+                                    checked = row.visible,
+                                    onCheckedChange = { checked ->
+                                        val next = activeRows.toMutableList()
+                                        next[idx] = row.copy(visible = checked)
+                                        updateActiveRows(next)
+                                    }
+                                )
                             }
-                            IconButton(
-                                enabled = idx > 0,
-                                onClick = {
-                                    val next = activeRows.toMutableList()
-                                    val moved = next.removeAt(idx)
-                                    next.add(idx - 1, moved)
-                                    updateActiveRows(next)
-                                }
-                            ) {
-                                Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up")
-                            }
-                            IconButton(
-                                enabled = idx < activeRows.lastIndex,
-                                onClick = {
-                                    val next = activeRows.toMutableList()
-                                    val moved = next.removeAt(idx)
-                                    next.add(idx + 1, moved)
-                                    updateActiveRows(next)
-                                }
-                            ) {
-                                Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down")
-                            }
-                            Switch(
-                                checked = row.visible,
-                                onCheckedChange = { checked ->
-                                    val next = activeRows.toMutableList()
-                                    next[idx] = row.copy(visible = checked)
-                                    updateActiveRows(next)
-                                }
-                            )
                         }
                     }
                 }

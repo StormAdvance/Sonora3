@@ -62,6 +62,8 @@ import com.example.R
 import com.example.core.audio.AudioMath
 import com.example.core.audio.HardwareAudioCapabilities
 import com.example.core.audio.UsbBitPerfectStatus
+import com.example.core.audio.dsp.BuiltInEqPreset
+import com.example.core.audio.dsp.BuiltInEqPresets
 import com.example.core.audio.dsp.DspConfig
 import com.example.core.audio.dsp.SonoraDspRuntime
 import com.example.core.library.data.prefs.AudioPreferences
@@ -93,7 +95,13 @@ fun AudioEngineScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     usbBitPerfectStatus: UsbBitPerfectStatus? = null,
-    onUpdateAudioPreferences: ((AudioPreferences) -> AudioPreferences) -> Unit = {}
+    onUpdateAudioPreferences: ((AudioPreferences) -> AudioPreferences) -> Unit = {},
+    smartEqPresetEnabled: Boolean = false,
+    smartEqFallbackPresetId: String = "flat",
+    activeEqPresetName: String? = null,
+    onSetSmartEqPresetEnabled: (Boolean) -> Unit = {},
+    onSetSmartEqFallbackPresetId: (String) -> Unit = {},
+    onApplyBuiltInPreset: (BuiltInEqPreset) -> Unit = {}
 ) {
     BackHandler { onBack() }
     val bpActive = usbBitPerfectStatus?.confirmedActive == true || SonoraDspRuntime.bitPerfectBypassActive
@@ -237,7 +245,7 @@ fun AudioEngineScreen(
                 }
             }
 
-            // Presets & AutoEq
+            // Presets, Built-in curves, Smart Preset & AutoEq
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     Button(onClick = { showSavePresetDialog = true }, modifier = Modifier.weight(1f)) {
@@ -250,19 +258,78 @@ fun AudioEngineScreen(
                     }
                 }
             }
-            if (presets.isNotEmpty()) {
-                item {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(presets, key = { it.id }) { p ->
-                            AssistChip(
-                                onClick = { onApplyPreset(p) },
-                                label = { Text(if (p.assignType != "none") "${p.name} (${p.assignType})" else p.name) },
-                                trailingIcon = {
-                                    IconButton(onClick = { onDeletePreset(p.id) }) {
-                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete preset")
-                                    }
+            item {
+                Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("EQ Presets", style = MaterialTheme.typography.titleMedium)
+                                val label = activeEqPresetName?.takeIf { it.isNotBlank() } ?: "Custom"
+                                Text(
+                                    "Active: $label",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.testTag("audio_active_preset_label")
+                                )
+                            }
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(BuiltInEqPresets.ALL, key = { "builtin_${it.id}" }) { preset ->
+                                FilterChip(
+                                    selected = activeEqPresetName.equals(preset.name, ignoreCase = true),
+                                    enabled = !bpActive,
+                                    onClick = { onApplyBuiltInPreset(preset) },
+                                    label = { Text(preset.name) },
+                                    modifier = Modifier.testTag("eq_preset_${preset.id}")
+                                )
+                            }
+                        }
+                        if (presets.isNotEmpty()) {
+                            Text("Your presets", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(presets, key = { it.id }) { p ->
+                                    AssistChip(
+                                        onClick = { onApplyPreset(p) },
+                                        label = { Text(if (p.assignType != "none") "${p.name} (${p.assignType})" else p.name) },
+                                        trailingIcon = {
+                                            IconButton(onClick = { onDeletePreset(p.id) }) {
+                                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete preset")
+                                            }
+                                        }
+                                    )
                                 }
+                            }
+                        }
+                        HorizontalDivider()
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Smart preset", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Automatically match EQ preset to each track's genre without overwriting manual tweaks.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = smartEqPresetEnabled && !bpActive,
+                                enabled = !bpActive,
+                                onCheckedChange = onSetSmartEqPresetEnabled,
+                                modifier = Modifier.testTag("audio_smart_preset_switch")
                             )
+                        }
+                        if (smartEqPresetEnabled) {
+                            Text("Fallback preset (when genre is unknown)", style = MaterialTheme.typography.labelSmall)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(BuiltInEqPresets.ALL, key = { "fb_${it.id}" }) { preset ->
+                                    FilterChip(
+                                        selected = smartEqFallbackPresetId.equals(preset.id, ignoreCase = true),
+                                        enabled = !bpActive,
+                                        onClick = { onSetSmartEqFallbackPresetId(preset.id) },
+                                        label = { Text(preset.name) },
+                                        modifier = Modifier.testTag("eq_fallback_${preset.id}")
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -371,8 +438,20 @@ fun AudioEngineScreen(
                             Text("Compressor & Soft Limiter", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                             Switch(checked = dspConfig.dynamicsEnabled, onCheckedChange = { on -> onUpdateDsp { it.copy(dynamicsEnabled = on) } })
                         }
-                        Text("Ratio: ${"%.1f".format(dspConfig.compressorRatio)}:1 · Threshold ${dspConfig.compressorThresholdDb.toInt()} dB", style = MaterialTheme.typography.labelSmall)
-                        Slider(dspConfig.compressorThresholdDb, { v -> onUpdateDsp { it.copy(compressorThresholdDb = v) } }, valueRange = -36f..-3f)
+                        Text("Ratio: ${"%.1f".format(dspConfig.compressorRatio)}:1", style = MaterialTheme.typography.labelSmall)
+                        Slider(
+                            value = dspConfig.compressorRatio,
+                            onValueChange = { v -> onUpdateDsp { it.copy(compressorRatio = v) } },
+                            valueRange = 1f..10f,
+                            modifier = Modifier.testTag("audio_compressor_ratio_slider")
+                        )
+                        Text("Threshold: ${dspConfig.compressorThresholdDb.toInt()} dB", style = MaterialTheme.typography.labelSmall)
+                        Slider(
+                            value = dspConfig.compressorThresholdDb,
+                            onValueChange = { v -> onUpdateDsp { it.copy(compressorThresholdDb = v) } },
+                            valueRange = -36f..-3f,
+                            modifier = Modifier.testTag("audio_compressor_threshold_slider")
+                        )
                         HorizontalDivider()
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("TPDF Dither (16-bit)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -412,99 +491,11 @@ fun AudioEngineScreen(
                 }
             }
 
-            // Playback transitions, ReplayGain, USB Bit-Perfect
+            // ReplayGain, Resampler Quality & USB Bit-Perfect (Transitions moved to Settings → Playback → Transitions)
             item {
-                val transitionsLocked = bpActive
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = if (transitionsLocked) "Audio Transitions (Bypassed in Bit-Perfect)" else "Audio Transitions",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        val modes = listOf(
-                            "gapless" to "Gapless",
-                            "crossfade" to "Crossfade",
-                            "dj_filter" to "DJ Filter Fade",
-                            "fade_only" to "Fade Only"
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            modes.forEach { (id, label) ->
-                                FilterChip(
-                                    selected = audioPreferences.transitionMode == id,
-                                    enabled = !transitionsLocked,
-                                    onClick = {
-                                        onUpdateAudioPreferences { prefs ->
-                                            when (id) {
-                                                "gapless" -> prefs.copy(transitionMode = id, gaplessEnabled = true, crossfadeMs = 0)
-                                                "crossfade", "dj_filter" -> prefs.copy(
-                                                    transitionMode = id,
-                                                    crossfadeMs = prefs.crossfadeMs.coerceAtLeast(3000)
-                                                )
-                                                else -> prefs.copy(transitionMode = id, fadeOnPlayPauseSeek = true)
-                                            }
-                                        }
-                                        onSetGapless(id == "gapless")
-                                    },
-                                    label = { Text(label) },
-                                    modifier = Modifier.testTag("audio_transition_$id")
-                                )
-                            }
-                        }
-                        if (audioPreferences.transitionMode == "crossfade" || audioPreferences.transitionMode == "dj_filter") {
-                            val xfSec = (audioPreferences.crossfadeMs / 1000f).coerceIn(1f, 12f)
-                            Text("Crossfade duration: ${"%.1f".format(xfSec)}s", style = MaterialTheme.typography.labelSmall)
-                            Slider(
-                                value = xfSec,
-                                enabled = !transitionsLocked,
-                                onValueChange = { s -> onSetCrossfadeMs((s * 1000f).toInt().coerceIn(1000, 12000)) },
-                                valueRange = 1f..12f,
-                                modifier = Modifier.testTag("audio_crossfade_slider")
-                            )
-                        }
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Fade on play, pause & seek", style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    "Smooth volume ramp (${audioPreferences.fadeDurationMs} ms)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = audioPreferences.fadeOnPlayPauseSeek && !transitionsLocked,
-                                enabled = !transitionsLocked,
-                                onCheckedChange = { on -> onUpdateAudioPreferences { it.copy(fadeOnPlayPauseSeek = on) } },
-                                modifier = Modifier.testTag("audio_fade_pps_switch")
-                            )
-                        }
-                        Text("Fade duration: ${audioPreferences.fadeDurationMs} ms", style = MaterialTheme.typography.labelSmall)
-                        Slider(
-                            value = audioPreferences.fadeDurationMs.toFloat(),
-                            enabled = !transitionsLocked,
-                            onValueChange = { ms -> onUpdateAudioPreferences { it.copy(fadeDurationMs = ms.toInt()) } },
-                            valueRange = 100f..2000f,
-                            modifier = Modifier.testTag("audio_fade_duration_slider")
-                        )
-                        Text("Fade & crossfade curve", style = MaterialTheme.typography.labelSmall)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("equal_power", "linear", "exp").forEach { curve ->
-                                FilterChip(
-                                    selected = audioPreferences.crossfadeCurve == curve,
-                                    enabled = !transitionsLocked,
-                                    onClick = { onSetCrossfadeCurve(curve) },
-                                    label = { Text(curve.replace("_", " ")) }
-                                )
-                            }
-                        }
-                        Text("Fade to sleep: ${audioPreferences.sleepFadeSec}s", style = MaterialTheme.typography.labelSmall)
-                        Slider(
-                            value = audioPreferences.sleepFadeSec.toFloat(),
-                            enabled = !transitionsLocked,
-                            onValueChange = { s -> onUpdateAudioPreferences { it.copy(sleepFadeSec = s.toInt()) } },
-                            valueRange = 5f..60f,
-                            modifier = Modifier.testTag("audio_sleep_fade_slider")
-                        )
-                        HorizontalDivider()
+                        Text("Output & Loudness", style = MaterialTheme.typography.titleMedium)
                         Text("ReplayGain / Loudness Mode", style = MaterialTheme.typography.labelSmall)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf("off", "track", "album", "smart").forEach { mode ->

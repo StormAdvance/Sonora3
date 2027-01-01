@@ -17,8 +17,10 @@ android {
     applicationId = "com.aistudio.sonora.kxrqvn"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    val propVersionName = project.findProperty("sonataVersionName")?.toString()?.trim().orEmpty()
+    val propVersionCode = project.findProperty("sonataVersionCode")?.toString()?.trim()?.toIntOrNull()
+    versionCode = propVersionCode?.takeIf { it > 0 } ?: 1
+    versionName = propVersionName.ifBlank { "1.0" }
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

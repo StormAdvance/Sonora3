@@ -524,7 +524,12 @@ class SonoraCompanionHub(
             mixReshuffleEpochDay = s.mixReshuffleEpochDay,
             hiddenTrackFingerprints = s.hiddenTrackFingerprints,
             scanFilterConfigJson = s.scanSettings.scanFilterConfig.toJson(),
-            swipeActionsConfigJson = s.swipeActions.toJson()
+            swipeActionsConfigJson = s.swipeActions.toJson(),
+            nowPlayingButtonsConfigJson = s.nowPlayingButtonsConfig.toJson(),
+            libraryDensityByTabJson = com.example.core.library.data.prefs.LibraryDensityStep.encodeMap(s.libraryDensityByTab),
+            smartEqPresetEnabled = s.smartEqPresetEnabled,
+            smartEqFallbackPresetId = s.smartEqFallbackPresetId,
+            autoCheckUpdatesEnabled = s.autoCheckUpdatesEnabled
         )
         return BackupManager.exportJson(database, theme, backupSettings)
     }
@@ -552,7 +557,12 @@ class SonoraCompanionHub(
                         mixReshuffleEpochDay = s.mixReshuffleEpochDay,
                         hiddenTrackFingerprints = s.hiddenTrackFingerprints,
                         scanFilterConfigJson = s.scanFilterConfigJson,
-                        swipeActionsConfigJson = s.swipeActionsConfigJson
+                        swipeActionsConfigJson = s.swipeActionsConfigJson,
+                        nowPlayingButtonsConfigJson = s.nowPlayingButtonsConfigJson,
+                        libraryDensityByTabJson = s.libraryDensityByTabJson,
+                        smartEqPresetEnabled = s.smartEqPresetEnabled,
+                        smartEqFallbackPresetId = s.smartEqFallbackPresetId,
+                        autoCheckUpdatesEnabled = s.autoCheckUpdatesEnabled
                     )
                 }
                 onDone(true)

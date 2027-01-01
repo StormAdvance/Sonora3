@@ -96,6 +96,7 @@ import com.example.core.ui.SonoraSelectionActionBar
 import com.example.core.ui.SonoraTrackRow
 import com.example.core.ui.shareTracks
 import com.example.core.ui.sonoraListEdgeFade
+import com.example.core.ui.sonoraTabEntranceItem
 import dev.chrisbanes.haze.hazeSource
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -247,6 +248,7 @@ fun HomeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .sonoraTabEntranceItem(0)
                         .statusBarsPadding()
                         .widthIn(max = 720.dp)
                         .padding(horizontal = 4.dp, vertical = 8.dp),
@@ -370,6 +372,7 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .sonoraTabEntranceItem(1)
                             .padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -416,6 +419,7 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .sonoraTabEntranceItem(2)
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -502,6 +506,7 @@ fun HomeScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .sonoraTabEntranceItem(3)
                                 .padding(start = 4.dp, top = 8.dp, bottom = 2.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
@@ -529,6 +534,7 @@ fun HomeScreen(
                             rows = GridCells.Fixed(rows),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .sonoraTabEntranceItem(4)
                                 .height(gridHeight)
                                 .testTag("home_mixes_grid"),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -603,6 +609,7 @@ fun HomeScreen(
                         onClick = onOpenStats,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .sonoraTabEntranceItem(5)
                             .padding(top = 8.dp)
                             .testTag("home_stats_recap_card")
                     )
@@ -629,6 +636,7 @@ fun HomeScreen(
                             track = track,
                             index = idx,
                             count = shown.size,
+                            modifier = Modifier.sonoraTabEntranceItem(6 + idx),
                             isPlaying = track.id == currentTrackId,
                             isSelectionMode = isSelectionMode,
                             isSelected = isSelected,

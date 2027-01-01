@@ -100,6 +100,7 @@ import com.example.core.library.data.db.TrackEntity
 import com.example.core.library.sorting.ListSortOption
 import com.example.core.library.sorting.LocalPersonalStatesByFp
 import com.example.core.library.sorting.LocalSongMetadataDisplayConfig
+import com.example.core.ui.ArtworkDiskCache
 import com.example.core.ui.ConfirmRemoveSongsDialog
 import com.example.core.ui.SonoraArtwork
 import com.example.core.ui.SonoraSelectionActionBar
@@ -252,6 +253,16 @@ fun QueueSheetOverlayContent(
     val finishTimeText = remember(totalRemainingMs) {
         if (totalRemainingMs <= 0L) ""
         else DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(System.currentTimeMillis() + totalRemainingMs))
+    }
+    // Precompute badge chips & subtitle lines once off row composition to eliminate animation-frame jank.
+    val rowDisplayById = remember(localQueue, metadataConfig, personalStates) {
+        localQueue.associate { qItem ->
+            val pState = personalStates[qItem.fingerprint]
+            qItem.instanceId to (
+                metadataConfig.formatQueueNextToTitleBadges(qItem, pState) to
+                    metadataConfig.formatQueueUnderTitleLine(qItem, pState)
+                )
+        }
     }
 
     LaunchedEffect(queue, isDraggingAny, pendingExpectedOrderIds) {
@@ -484,17 +495,14 @@ fun QueueSheetOverlayContent(
                 ) {
                     itemsIndexed(
                         items = localQueue,
-                        key = { _, item -> item.instanceId }
+                        key = { _, item -> item.instanceId },
+                        contentType = { _, _ -> "queue_item" }
                     ) { index, item ->
                         val isCurrent = item.instanceId == activeInstanceId
                         val isSelected = item.instanceId in selectedIds
-                        val personalState = personalStates[item.fingerprint]
-                        val nextBadges = remember(metadataConfig, item.instanceId, item.year, item.album, item.artist, item.durationMs, item.formatExtension, item.sampleRateHz, item.bitrateKbps, personalState) {
-                            metadataConfig.formatQueueNextToTitleBadges(item, personalState)
-                        }
-                        val underLine = remember(metadataConfig, item.instanceId, item.year, item.album, item.artist, item.durationMs, item.formatExtension, item.sampleRateHz, item.bitrateKbps, personalState) {
-                            metadataConfig.formatQueueUnderTitleLine(item, personalState)
-                        }
+                        val precomputed = rowDisplayById[item.instanceId]
+                        val nextBadges = precomputed?.first.orEmpty()
+                        val underLine = precomputed?.second.orEmpty()
                         var rowMenuOpen by remember { mutableStateOf(false) }
 
                         ReorderableItem(
@@ -726,7 +734,7 @@ fun QueueSheetOverlayContent(
                                                 contentDescription = item.title,
                                                 shape = artShape,
                                                 iconSize = 24.dp,
-                                                maxDecodePx = 192,
+                                                maxDecodePx = ArtworkDiskCache.THUMB_MAX_PX,
                                                 songId = item.trackId,
                                                 lastModifiedMs = item.lastModifiedMs,
                                                 sizeBytes = item.sizeBytes,

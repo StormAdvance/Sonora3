@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -111,6 +112,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 enum class PlayerSheetValue { COLLAPSED, EXPANDED }
+
+enum class QueueSheetValue { CLOSED, PARTIAL, FULL }
 
 /**
  * Mini Player ↔ Full-Screen Now Playing sheet transition driven by ONE continuous progress value (0..1):
@@ -214,7 +217,16 @@ fun SonoraPlayerOverlay(
     onApplyAbLoop: (com.example.core.library.data.db.SavedAbLoopEntity) -> Unit = {},
     onDeleteAbLoop: (Long) -> Unit = {},
     onSetTrimPoints: (Long, Long) -> Unit = { _, _ -> },
-    onAddNoteWithPhoto: (String, Long?, String?) -> Unit = { b, ts, _ -> onAddNote(b, ts) }
+    onAddNoteWithPhoto: (String, Long?, String?) -> Unit = { b, ts, _ -> onAddNote(b, ts) },
+    onSetShuffleMode: (com.example.core.audio.playback.SonoraShuffleMode) -> Unit = { onCycleShuffle() },
+    buttonsConfig: com.example.core.library.data.prefs.NowPlayingButtonsConfig = com.example.core.library.data.prefs.NowPlayingButtonsConfig.Default,
+    editButtonsRequestCounter: Int = 0,
+    onUpdateButtonsConfig: (com.example.core.library.data.prefs.NowPlayingButtonsConfig) -> Unit = {},
+    onAddToCanvasCurrent: (QueueItem) -> Unit = {},
+    playbackSpeed: Float = 1f,
+    pitchSemitones: Float = 0f,
+    linkSpeedAndPitch: Boolean = false,
+    onSetPlaybackParams: (Float, Float, Boolean) -> Unit = { _, _, _ -> }
 ) {
     SideEffect {
         com.example.core.debug.SonoraTransitionProbe.recordRecomposition("SonoraPlayerOverlay")
@@ -284,7 +296,6 @@ fun SonoraPlayerOverlay(
         lateinit var state: AnchoredDraggableState<PlayerSheetValue>
         state = AnchoredDraggableState(
             initialValue = PlayerSheetValue.COLLAPSED,
-            // Opening requires ~12% drag; closing requires ~28% drag.
             positionalThreshold = { dist: Float ->
                 if (state.currentValue == PlayerSheetValue.COLLAPSED) dist * 0.12f else dist * 0.28f
             },
@@ -298,6 +309,8 @@ fun SonoraPlayerOverlay(
         )
         state
     }
+    var playerDragStartOffset by remember { mutableStateOf<Float?>(null) }
+    var playerDragStartValue by remember { mutableStateOf(PlayerSheetValue.COLLAPSED) }
     val miniBounce = remember { Animatable(1f) }
     var wasExpanded by remember { mutableStateOf(false) }
     LaunchedEffect(draggableState.currentValue) {
@@ -314,8 +327,22 @@ fun SonoraPlayerOverlay(
     }
 
     var showQueueSheet by remember { mutableStateOf(false) }
-    val queueProgress = remember { Animatable(0f) }
+    val queueDecay = rememberSplineBasedDecay<Float>()
+    val queueBounceSpec = remember(config.reduceMotion) {
+        if (config.reduceMotion) tween<Float>(durationMillis = 120)
+        else spring<Float>(dampingRatio = 0.65f, stiffness = 340f, visibilityThreshold = 0.5f)
+    }
+    val queueDraggableState = remember(queueBounceSpec) {
+        AnchoredDraggableState(
+            initialValue = QueueSheetValue.CLOSED,
+            positionalThreshold = { dist: Float -> dist * 0.25f },
+            velocityThreshold = { with(currentDensity) { 120.dp.toPx() } },
+            snapAnimationSpec = queueBounceSpec,
+            decayAnimationSpec = queueDecay
+        )
+    }
     val queueListState = rememberLazyListState()
+    var prePositionedForOpen by remember { mutableStateOf(false) }
     var showStatsPopup by remember { mutableStateOf(false) }
     var showRepeatSheet by remember { mutableStateOf(false) }
     var showOrganizeSheet by remember { mutableStateOf(false) }
@@ -323,6 +350,17 @@ fun SonoraPlayerOverlay(
     var showDesignPickerSheet by remember { mutableStateOf(false) }
     var showOptionsDialog by remember { mutableStateOf(false) }
     var showFullscreenArtwork by remember { mutableStateOf(false) }
+    var showQuoteCardDialog by remember { mutableStateOf(false) }
+    var showSpeedDialog by remember { mutableStateOf(false) }
+    var isEditingButtons by remember { mutableStateOf(false) }
+    var lastHandledEditButtonsReq by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(editButtonsRequestCounter) {
+        if (editButtonsRequestCounter > lastHandledEditButtonsReq) {
+            lastHandledEditButtonsReq = editButtonsRequestCounter
+            draggableState.animateTo(PlayerSheetValue.EXPANDED)
+            isEditingButtons = true
+        }
+    }
     var showLyricsLayer by remember { mutableStateOf(false) }
     var lyricsMode by remember { mutableIntStateOf(0) }
     var lastHandledLyricsReq by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
@@ -393,57 +431,88 @@ fun SonoraPlayerOverlay(
         if (collapseRequestCounter > 0) draggableState.animateTo(PlayerSheetValue.COLLAPSED)
     }
 
+    val queueProgressValue: () -> Float = remember(queueDraggableState) {
+        {
+            val closed = queueDraggableState.anchors.positionOf(QueueSheetValue.CLOSED)
+            val partial = queueDraggableState.anchors.positionOf(QueueSheetValue.PARTIAL)
+            val off = queueDraggableState.offset
+            if (closed.isNaN() || partial.isNaN() || off.isNaN() || closed <= partial) {
+                if (queueDraggableState.currentValue == QueueSheetValue.CLOSED) 0f else 1f
+            } else {
+                // Soft dim ramps 0->1 between CLOSED and PARTIAL, stays 1 from PARTIAL to FULL.
+                ((closed - off) / (closed - partial)).coerceIn(0f, 1f)
+            }
+        }
+    }
+
     val openQueue: () -> Unit = {
-        val wasClosed = !showQueueSheet && queueProgress.value <= 0.01f
+        val wasClosed = !showQueueSheet || queueDraggableState.currentValue == QueueSheetValue.CLOSED
         showQueueSheet = true
         scope.launch {
-            if (wasClosed && playback.queue.isNotEmpty()) {
+            if (wasClosed && !prePositionedForOpen && playback.queue.isNotEmpty()) {
                 val targetIdx = (playback.currentIndex - 1).coerceIn(0, playback.queue.lastIndex)
                 queueListState.scrollToItem(targetIdx)
+                prePositionedForOpen = true
             }
             if (config.reduceMotion) {
-                queueProgress.snapTo(1f)
+                queueDraggableState.animateTo(QueueSheetValue.PARTIAL, tween(100))
             } else {
-                queueProgress.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 340f)
-                )
+                queueDraggableState.animateTo(QueueSheetValue.PARTIAL)
             }
         }
     }
     val closeQueue: () -> Unit = {
         scope.launch {
             if (config.reduceMotion) {
-                queueProgress.snapTo(0f)
+                queueDraggableState.animateTo(QueueSheetValue.CLOSED, tween(100))
             } else {
-                queueProgress.animateTo(
-                    targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 360f)
-                )
+                queueDraggableState.animateTo(QueueSheetValue.CLOSED)
             }
             showQueueSheet = false
+            prePositionedForOpen = false
         }
     }
-    val settleQueue: (Float) -> Unit = { velocityYPxPerSec ->
-        val p = queueProgress.value
-        val shouldOpen = when {
-            velocityYPxPerSec < -500f -> true
-            velocityYPxPerSec > 500f -> false
-            else -> p >= 0.34f
-        }
-        if (shouldOpen) {
-            scope.launch {
-                if (config.reduceMotion) {
-                    queueProgress.snapTo(1f)
-                } else {
-                    queueProgress.animateTo(
-                        targetValue = 1f,
-                        animationSpec = spring(dampingRatio = 0.80f, stiffness = 360f)
-                    )
+    val settleQueue: (Float, QueueSheetValue?) -> Unit = { velocityYPxPerSec, startedAt ->
+        val closedPos = queueDraggableState.anchors.positionOf(QueueSheetValue.CLOSED)
+        val partialPos = queueDraggableState.anchors.positionOf(QueueSheetValue.PARTIAL)
+        val fullPos = queueDraggableState.anchors.positionOf(QueueSheetValue.FULL)
+        val off = queueDraggableState.offset
+        if (closedPos.isNaN() || partialPos.isNaN() || fullPos.isNaN() || off.isNaN()) {
+            closeQueue()
+        } else {
+            val openThresholdPx = with(density) { 64.dp.toPx() }
+            val origin = startedAt ?: queueDraggableState.currentValue
+            val target = when {
+                // Strong fast flicks can jump two steps directly
+                velocityYPxPerSec < -1800f -> QueueSheetValue.FULL
+                velocityYPxPerSec > 1800f -> QueueSheetValue.CLOSED
+                origin == QueueSheetValue.CLOSED -> when {
+                    velocityYPxPerSec < -240f -> QueueSheetValue.PARTIAL
+                    (closedPos - off) >= openThresholdPx -> QueueSheetValue.PARTIAL
+                    else -> QueueSheetValue.CLOSED
+                }
+                origin == QueueSheetValue.PARTIAL -> when {
+                    velocityYPxPerSec < -300f -> QueueSheetValue.FULL
+                    velocityYPxPerSec > 300f -> QueueSheetValue.CLOSED
+                    off < (partialPos + fullPos) * 0.5f -> QueueSheetValue.FULL
+                    off > (partialPos + closedPos) * 0.5f -> QueueSheetValue.CLOSED
+                    else -> QueueSheetValue.PARTIAL
+                }
+                else -> when {
+                    velocityYPxPerSec > 300f -> QueueSheetValue.PARTIAL
+                    off > fullPos + openThresholdPx -> QueueSheetValue.PARTIAL
+                    else -> QueueSheetValue.FULL
                 }
             }
-        } else {
-            closeQueue()
+            scope.launch {
+                val spec = if (config.reduceMotion) tween<Float>(100)
+                else spring(dampingRatio = 0.65f, stiffness = 340f, visibilityThreshold = 0.5f)
+                queueDraggableState.animateTo(target, spec)
+                if (target == QueueSheetValue.CLOSED) {
+                    showQueueSheet = false
+                    prePositionedForOpen = false
+                }
+            }
         }
     }
 
@@ -457,7 +526,11 @@ fun SonoraPlayerOverlay(
         derivedStateOf { showLyricsLayer || lyricsProgress.value > 0.005f }
     }
     val isQueueVisible by remember {
-        derivedStateOf { showQueueSheet || queueProgress.value > 0.005f }
+        derivedStateOf {
+            showQueueSheet ||
+                queueDraggableState.currentValue != QueueSheetValue.CLOSED ||
+                queueProgressValue() > 0.005f
+        }
     }
     LaunchedEffect(isLyricsVisible) {
         onLyricsCoveringChanged(isLyricsVisible)
@@ -468,20 +541,39 @@ fun SonoraPlayerOverlay(
         showOptionsDialog || showFullscreenArtwork
     val hasModalOpen = hasBlockingModalOpen || showQueueSheet
 
-    // Predictive Back priority: dialogs/modals > queue > lyrics (read mode) > Now Playing > pages behind.
+    // Predictive Back priority: dialogs/modals > queue (FULL->PARTIAL->CLOSED) > lyrics > Now Playing.
     PredictiveBackHandler(enabled = isQueueVisible && !hasBlockingModalOpen) { backEvents: Flow<BackEventCompat> ->
+        val startOffset = queueDraggableState.offset
+        val closedPos = queueDraggableState.anchors.positionOf(QueueSheetValue.CLOSED)
+        val partialPos = queueDraggableState.anchors.positionOf(QueueSheetValue.PARTIAL)
+        val startValue = queueDraggableState.currentValue
+        val targetValue = if (startValue == QueueSheetValue.FULL) QueueSheetValue.PARTIAL else QueueSheetValue.CLOSED
+        val targetPos = if (targetValue == QueueSheetValue.PARTIAL) partialPos else closedPos
+        if (startOffset.isNaN() || targetPos.isNaN()) {
+            try {
+                backEvents.collect { }
+                closeQueue()
+            } catch (_: CancellationException) {
+                scope.launch { queueDraggableState.animateTo(startValue) }
+            }
+            return@PredictiveBackHandler
+        }
+        var lastOffset = startOffset
         try {
             backEvents.collect { event ->
-                queueProgress.snapTo((1f - event.progress).coerceIn(0f, 1f))
+                val next = lerp(startOffset, targetPos, event.progress)
+                queueDraggableState.dispatchRawDelta(next - lastOffset)
+                lastOffset = next
             }
-            if (config.reduceMotion) {
-                queueProgress.snapTo(0f)
-            } else {
-                queueProgress.animateTo(0f, spring(dampingRatio = 0.80f, stiffness = 360f))
+            val spec = if (config.reduceMotion) tween<Float>(100)
+            else spring(dampingRatio = 0.65f, stiffness = 340f, visibilityThreshold = 0.5f)
+            queueDraggableState.animateTo(targetValue, spec)
+            if (targetValue == QueueSheetValue.CLOSED) {
+                showQueueSheet = false
+                prePositionedForOpen = false
             }
-            showQueueSheet = false
         } catch (_: CancellationException) {
-            queueProgress.animateTo(1f, spring(dampingRatio = 0.80f, stiffness = 360f))
+            queueDraggableState.animateTo(startValue)
         }
     }
 
@@ -592,6 +684,11 @@ fun SonoraPlayerOverlay(
         val corner28Px = with(density) { 28.dp.toPx() }
         val lyricsParallaxShiftPx = with(density) { 24.dp.toPx() }
 
+        val statusBarTopPx = with(density) { WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx() }
+        val queueFullTopPx = statusBarTopPx + with(density) { 12.dp.toPx() }
+        val queuePartialTopPx = (fullHeightPx * 0.35f).coerceAtLeast(queueFullTopPx + 120f)
+        val queueClosedTopPx = fullHeightPx
+
         LaunchedEffect(miniTopPx) {
             draggableState.updateAnchors(
                 newAnchors = DraggableAnchors {
@@ -599,6 +696,16 @@ fun SonoraPlayerOverlay(
                     PlayerSheetValue.EXPANDED at 0f
                 },
                 newTarget = draggableState.currentValue
+            )
+        }
+        LaunchedEffect(queueClosedTopPx, queuePartialTopPx, queueFullTopPx) {
+            queueDraggableState.updateAnchors(
+                newAnchors = DraggableAnchors {
+                    QueueSheetValue.CLOSED at queueClosedTopPx
+                    QueueSheetValue.PARTIAL at queuePartialTopPx
+                    QueueSheetValue.FULL at queueFullTopPx
+                },
+                newTarget = queueDraggableState.currentValue
             )
         }
 
@@ -648,9 +755,11 @@ fun SonoraPlayerOverlay(
         val miniInteractive by remember {
             derivedStateOf { progressProvider() < 0.20f }
         }
+        // Keep mini player composed while dragging so the drag node is NEVER torn down mid-swipe.
         val miniVisible by remember {
             derivedStateOf {
-                progressProvider() < 0.35f ||
+                isSheetDragging ||
+                    progressProvider() < 0.35f ||
                     draggableState.targetValue == PlayerSheetValue.COLLAPSED
             }
         }
@@ -693,27 +802,31 @@ fun SonoraPlayerOverlay(
             )
         }
 
-        val queueTravelPx = (fullHeightPx * 0.90f).coerceAtLeast(1f)
+        val npQueueOpenSlopPx = with(density) { 12.dp.toPx() }
         var routingToQueue by remember { mutableStateOf(false) }
+        var queueDragStartValue by remember { mutableStateOf<QueueSheetValue?>(null) }
         val latestPlaybackQueueSize by rememberUpdatedState(playback.queue.size)
         val latestCurrentIndex by rememberUpdatedState(playback.currentIndex)
         val unifiedVerticalDragState = rememberDraggableState { delta ->
             val currentOffset = if (draggableState.offset.isNaN()) miniTopPx else draggableState.offset
-            val qp = queueProgress.value
-            val wantsQueue = routingToQueue || qp > 0.001f || (currentOffset <= 2f && delta < 0f && !isLyricsVisible)
+            val npExpanded = draggableState.currentValue == PlayerSheetValue.EXPANDED || currentOffset <= npQueueOpenSlopPx
+            val qp = queueProgressValue()
+            val wantsQueue = routingToQueue || qp > 0.001f || (npExpanded && delta < 0f && !isLyricsVisible)
             if (wantsQueue && !isLyricsVisible) {
-                routingToQueue = true
+                if (!routingToQueue) {
+                    routingToQueue = true
+                    queueDragStartValue = queueDraggableState.currentValue
+                    android.util.Log.d("SonoraQueueDrag", "Start queue drag from NP (offset=$currentOffset, delta=$delta, start=$queueDragStartValue)")
+                }
                 if (!showQueueSheet) {
                     showQueueSheet = true
-                    scope.launch {
-                        if (latestPlaybackQueueSize > 0) {
-                            val idx = (latestCurrentIndex - 1).coerceIn(0, latestPlaybackQueueSize - 1)
-                            queueListState.scrollToItem(idx)
-                        }
+                    if (!prePositionedForOpen && latestPlaybackQueueSize > 0) {
+                        prePositionedForOpen = true
+                        val idx = (latestCurrentIndex - 1).coerceIn(0, latestPlaybackQueueSize - 1)
+                        scope.launch { queueListState.scrollToItem(idx) }
                     }
                 }
-                val nextQp = (qp - delta / queueTravelPx).coerceIn(0f, 1f)
-                scope.launch { queueProgress.snapTo(nextQp) }
+                queueDraggableState.dispatchRawDelta(delta)
             } else {
                 routingToQueue = false
                 draggableState.dispatchRawDelta(delta)
@@ -721,18 +834,16 @@ fun SonoraPlayerOverlay(
         }
 
         val queueHeaderDragState = rememberDraggableState { delta ->
-            val nextQp = (queueProgress.value - delta / queueTravelPx).coerceIn(0f, 1f)
-            scope.launch { queueProgress.snapTo(nextQp) }
+            queueDraggableState.dispatchRawDelta(delta)
         }
-        val queueNestedScrollConnection = remember(queueTravelPx) {
+        val queueNestedScrollConnection = remember(queueDraggableState, queueFullTopPx) {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                    val qp = queueProgress.value
-                    if (qp < 0.999f && available.y != 0f) {
-                        val nextQp = (qp - available.y / queueTravelPx).coerceIn(0f, 1f)
-                        val consumedY = (qp - nextQp) * queueTravelPx
-                        scope.launch { queueProgress.snapTo(nextQp) }
-                        return Offset(0f, consumedY)
+                    val off = queueDraggableState.offset
+                    // While not yet FULL, vertical drags move the sheet (never scroll the list).
+                    if (!off.isNaN() && off > queueFullTopPx + 1.5f && available.y != 0f) {
+                        val consumed = queueDraggableState.dispatchRawDelta(available.y)
+                        return Offset(0f, consumed)
                     }
                     return Offset.Zero
                 }
@@ -742,20 +853,18 @@ fun SonoraPlayerOverlay(
                     available: Offset,
                     source: NestedScrollSource
                 ): Offset {
-                    // Hand off downward pull to dismiss ONLY when the queue list is already at top.
-                    if (available.y > 0f && source == NestedScrollSource.UserInput) {
-                        val qp = queueProgress.value
-                        val nextQp = (qp - available.y / queueTravelPx).coerceIn(0f, 1f)
-                        val consumedY = (qp - nextQp) * queueTravelPx
-                        scope.launch { queueProgress.snapTo(nextQp) }
-                        return Offset(0f, consumedY)
+                    // When the list is already scrolled to the top, downward drag pulls the sheet down (FULL->PARTIAL->CLOSED).
+                    if (available.y > 0f && source == NestedScrollSource.UserInput && !queueListState.canScrollBackward) {
+                        val consumedSheet = queueDraggableState.dispatchRawDelta(available.y)
+                        return Offset(0f, consumedSheet)
                     }
                     return Offset.Zero
                 }
 
                 override suspend fun onPreFling(available: Velocity): Velocity {
-                    if (queueProgress.value < 0.999f) {
-                        settleQueue(available.y)
+                    val off = queueDraggableState.offset
+                    if (!off.isNaN() && off > queueFullTopPx + 1.5f) {
+                        settleQueue(available.y, null)
                         return available
                     }
                     return Velocity.Zero
@@ -772,16 +881,16 @@ fun SonoraPlayerOverlay(
                 .graphicsLayer {
                     val rawP = rawProgressProvider()
                     val p = rawP.coerceIn(0f, 1f)
-                    val lp = lyricsProgress.value.coerceIn(0f, 1f)
-                    val qp = queueProgress.value.coerceIn(0f, 1f)
-                    val overlayDepth = maxOf(lp, qp)
-                    val npScale = lerp(1f, 0.92f, overlayDepth)
+                    // Only LYRICS applies scale, parallax, and rounded corners behind itself.
+                    // The queue overlay uses ONLY a soft dim scrim so no rectangle appears behind it.
+                    val lyricsDepth = lyricsProgress.value.coerceIn(0f, 1f)
+                    val npScale = lerp(1f, 0.92f, lyricsDepth)
                     scaleX = npScale
                     scaleY = npScale
-                    translationY = lerp(miniTopPx, 0f, rawP) - (lyricsParallaxShiftPx * overlayDepth)
+                    translationY = lerp(miniTopPx, 0f, rawP) - (lyricsParallaxShiftPx * lyricsDepth)
                     alpha = (p / 0.28f).coerceIn(0f, 1f)
-                    if (p < 0.995f || overlayDepth > 0.005f) {
-                        val corner = maxOf(lerp(corner28Px, 0f, p), corner28Px * overlayDepth)
+                    if (p < 0.995f || lyricsDepth > 0.005f) {
+                        val corner = maxOf(lerp(corner28Px, 0f, p), corner28Px * lyricsDepth)
                         shape = RoundedCornerShape(
                             topStart = corner,
                             topEnd = corner,
@@ -804,12 +913,14 @@ fun SonoraPlayerOverlay(
                     interactionSource = sheetDragInteractionSource,
                     onDragStarted = {
                         routingToQueue = false
-                        scope.launch { queueProgress.stop() }
+                        queueDragStartValue = queueDraggableState.currentValue
                     },
                     onDragStopped = { velocity ->
-                        if (routingToQueue || queueProgress.value > 0.001f) {
+                        if (routingToQueue || queueProgressValue() > 0.001f) {
+                            val startVal = queueDragStartValue
                             routingToQueue = false
-                            settleQueue(velocity)
+                            queueDragStartValue = null
+                            settleQueue(velocity, startVal)
                         } else {
                             scope.launch { draggableState.settle(velocity) }
                         }
@@ -839,9 +950,10 @@ fun SonoraPlayerOverlay(
 
             val callbacks = remember(
                 onTogglePlayPause, onNext, onPrevious, onSeekTo,
-                onCycleShuffle, onCycleRepeat, onToggleFavorite,
+                onCycleShuffle, onSetShuffleMode, onCycleRepeat, onToggleFavorite,
                 onOpenLyrics, onOpenArtist, onOpenAlbum, onOpenGenre,
-                onSetRating, onRestartTrack
+                onSetRating, onRestartTrack, currentItem, onOpenAudioEngine,
+                onAddToPlaylistCurrent, onAddToCanvasCurrent, onOpenSleepTimer
             ) {
                 NowPlayingCallbacks(
                     onCollapse = collapse,
@@ -868,7 +980,32 @@ fun SonoraPlayerOverlay(
                         gestureFeedback = "Restarted"
                     },
                     onOpenGenre = { g -> onOpenGenre(g) },
-                    onSetRatingHalfStars = { half -> onSetRating(half / 2f) }
+                    onSetRatingHalfStars = { half -> onSetRating(half / 2f) },
+                    onSetShuffleMode = onSetShuffleMode,
+                    onOpenSleepTimer = onOpenSleepTimer,
+                    onCycleAbLoop = { gestureFeedback = onCycleAbLoop() },
+                    onOpenQuoteCard = { showQuoteCardDialog = true },
+                    onOpenEqualizer = { collapse(); onOpenAudioEngine() },
+                    onAddToPlaylist = { onAddToPlaylistCurrent(currentItem) },
+                    onAddToCanvas = { onAddToCanvasCurrent(currentItem) },
+                    onAddQuickBookmark = {
+                        val pos = positionMsProvider?.invoke() ?: playback.positionMs
+                        onAddBookmark(pos, "Moment at ${com.example.core.ui.formatDuration(pos)}")
+                        gestureFeedback = "Bookmark saved"
+                    },
+                    onShareTrack = {
+                        runCatching {
+                            val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(
+                                    android.content.Intent.EXTRA_TEXT,
+                                    "${currentItem.title} — ${currentItem.artist.ifBlank { "Unknown artist" }}"
+                                )
+                            }
+                            context.startActivity(android.content.Intent.createChooser(sendIntent, "Share song"))
+                        }
+                    },
+                    onOpenPlaybackSpeed = { showSpeedDialog = true }
                 )
             }
 
@@ -919,7 +1056,12 @@ fun SonoraPlayerOverlay(
                     onArtAction = { action -> latestOnArtAction(action) },
                     onSwipeNext = { latestOnNext() },
                     onSwipePrev = { latestOnPrevious() },
-                    isPlaying = playback.playWhenReady
+                    isPlaying = playback.playWhenReady,
+                    buttonsConfig = buttonsConfig,
+                    isEditingButtons = isEditingButtons,
+                    onUpdateButtonsConfig = onUpdateButtonsConfig,
+                    onEnterEditButtonsMode = { isEditingButtons = true },
+                    onExitEditButtonsMode = { isEditingButtons = false }
                 )
             }
             SideEffect {
@@ -939,6 +1081,8 @@ fun SonoraPlayerOverlay(
                 stageContext.currentQueueIndex = playback.currentIndex
                 stageContext.displayAccentColor = displayedAccent
                 stageContext.isPlaying = playback.playWhenReady
+                stageContext.buttonsConfig = buttonsConfig
+                stageContext.isEditingButtons = isEditingButtons
             }
 
             CompositionLocalProvider(LocalNowPlayingStageContext provides stageContext) {
@@ -964,7 +1108,7 @@ fun SonoraPlayerOverlay(
                     .zIndex(20f)
             )
 
-            // Dim scrim over Now Playing while the lyrics or queue layer slides up (parallax depth).
+            // Soft dim scrim over Now Playing while lyrics or queue slide up.
             if (isLyricsVisible || isQueueVisible) {
                 Box(
                     modifier = Modifier
@@ -972,10 +1116,10 @@ fun SonoraPlayerOverlay(
                         .zIndex(30f)
                         .graphicsLayer {
                             val depth = maxOf(
-                                lyricsProgress.value.coerceIn(0f, 1f),
-                                queueProgress.value.coerceIn(0f, 1f)
+                                lyricsProgress.value.coerceIn(0f, 1f) * 0.48f,
+                                queueProgressValue().coerceIn(0f, 1f) * 0.42f
                             )
-                            alpha = depth * 0.48f
+                            alpha = depth
                         }
                         .background(Color.Black)
                         .then(
@@ -1012,11 +1156,46 @@ fun SonoraPlayerOverlay(
                     tintColor = cs.surfaceContainerHigh,
                     allowLens = true
                 )
-                .anchoredDraggable(
-                    state = draggableState,
+                .draggable(
+                    state = rememberDraggableState { delta ->
+                        draggableState.dispatchRawDelta(delta)
+                    },
                     orientation = Orientation.Vertical,
                     enabled = true,
-                    interactionSource = sheetDragInteractionSource
+                    interactionSource = sheetDragInteractionSource,
+                    onDragStarted = {
+                        playerDragStartOffset = if (draggableState.offset.isNaN()) miniTopPx else draggableState.offset
+                        playerDragStartValue = draggableState.currentValue
+                    },
+                    onDragStopped = { velocity ->
+                        val curOff = if (draggableState.offset.isNaN()) miniTopPx else draggableState.offset
+                        val startOff = playerDragStartOffset ?: miniTopPx
+                        val startVal = playerDragStartValue
+                        playerDragStartOffset = null
+                        val openDragThresholdPx = with(density) { 48.dp.toPx() }
+                        val draggedUpPx = (startOff - curOff).coerceAtLeast(0f)
+                        val target = if (startVal == PlayerSheetValue.COLLAPSED) {
+                            // 48dp upward drag OR any upward flick expands immediately.
+                            if (draggedUpPx >= openDragThresholdPx || velocity < -220f) {
+                                PlayerSheetValue.EXPANDED
+                            } else {
+                                PlayerSheetValue.COLLAPSED
+                            }
+                        } else {
+                            // Preserve existing closing feel (~28% drag or downward fling).
+                            val closeDragPx = (curOff - startOff).coerceAtLeast(0f)
+                            if (closeDragPx >= miniTopPx * 0.28f || velocity > with(density) { 100.dp.toPx() }) {
+                                PlayerSheetValue.COLLAPSED
+                            } else {
+                                PlayerSheetValue.EXPANDED
+                            }
+                        }
+                        android.util.Log.d(
+                            "SonoraPlayerDrag",
+                            "mini settle: startVal=$startVal draggedUpPx=$draggedUpPx threshold=$openDragThresholdPx vel=$velocity -> $target"
+                        )
+                        scope.launch { draggableState.animateTo(target) }
+                    }
                 )
                 .clickable(enabled = miniInteractive, onClick = expand)
                 .testTag("mini_player_bar")
@@ -1159,76 +1338,91 @@ fun SonoraPlayerOverlay(
             }
         }
 
-        // SWIPE-UP QUEUE OVERLAY LAYER — tracks the finger 1:1, settles by position & velocity,
-        // supports nested scroll handoff from the top of the list, and scales/dims Now Playing behind.
+        // SWIPE-UP QUEUE OVERLAY LAYER — 3-height AnchoredDraggable (CLOSED -> PARTIAL ~65% -> FULL)
+        // with bounce (damping 0.65), bottom overshoot fill (no gap), and nested scroll handoff.
         if (isQueueVisible) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(45f)
             ) {
-                // Tap dimmed peek area above the queue sheet to dismiss.
+                // Tap dimmed area above the partial queue sheet to dismiss.
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .align(Alignment.TopCenter)
+                        .fillMaxSize()
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = closeQueue
                         )
                 )
-                Surface(
-                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                    color = cs.surfaceContainerLow,
-                    shadowElevation = 12.dp,
+                val sheetBottomOvershootDp = 160.dp
+                Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .padding(top = 28.dp)
+                        .fillMaxWidth()
+                        .height(fullHeightDp + sheetBottomOvershootDp)
                         .graphicsLayer {
-                            val qp = queueProgress.value.coerceIn(0f, 1f)
-                            translationY = (1f - qp) * queueTravelPx
+                            val off = queueDraggableState.offset
+                            translationY = if (off.isNaN()) queueClosedTopPx else off
                         }
                         .testTag("np_queue_overlay_sheet")
                 ) {
-                    QueueSheetOverlayContent(
-                        queue = playback.queue,
-                        currentIndex = playback.currentIndex,
-                        canUndo = playback.canUndoQueue,
-                        sortOption = queueSortOption,
-                        onSortChange = onQueueSortChange,
-                        onSelectIndex = onSelectQueueIndex,
-                        onMoveItem = onMoveQueueItem,
-                        onRemoveItem = onRemoveQueueItem,
-                        onUndo = onUndoQueue,
-                        onPlayNextItems = { items -> items.asReversed().forEach { onPlayNextCurrent(it) } },
-                        onAddToPlaylistItems = { items -> if (items.isNotEmpty()) onAddToPlaylistQueueItems(items) },
-                        onSaveQueueAsPlaylist = { items -> if (items.isNotEmpty()) onAddToPlaylistQueueItems(items) },
-                        onRemoveDuplicates = onRemoveDuplicatesQueue,
-                        onClearPlayed = onClearPlayedQueue,
-                        onClearUpcoming = onClearUpcomingQueue,
-                        onReshuffleUpcoming = onReshuffleUpcomingQueue,
-                        onStopAfterSong = {
-                            val turningOn = playback.repeatMode != SonoraRepeatMode.STOP_AFTER_TRACK
-                            onSetRepeatMode(if (turningOn) SonoraRepeatMode.STOP_AFTER_TRACK else SonoraRepeatMode.OFF)
-                            gestureFeedback = if (turningOn) "Stopping after this song" else "Stop after song off"
-                        },
-                        onLoadSimilarSuggestions = onLoadSimilarSuggestions,
-                        onAddSimilarTracks = onAddSimilarTracks,
-                        listState = queueListState,
-                        showDragPill = true,
-                        fillAvailableHeight = true,
-                        headerDragModifier = Modifier.draggable(
-                            state = queueHeaderDragState,
-                            orientation = Orientation.Vertical,
-                            onDragStarted = { scope.launch { queueProgress.stop() } },
-                            onDragStopped = { velocity -> settleQueue(velocity) }
-                        ),
-                        listNestedScrollModifier = Modifier.nestedScroll(queueNestedScrollConnection),
-                        onDismiss = closeQueue
+                    // Solid backdrop extending past screen bottom so spring overshoot never shows a gap.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                            .background(cs.surfaceContainerLow)
                     )
+                    Surface(
+                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                        color = cs.surfaceContainerLow,
+                        shadowElevation = 12.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height((fullHeightDp - with(density) { queueFullTopPx.toDp() }).coerceAtLeast(320.dp))
+                    ) {
+                        QueueSheetOverlayContent(
+                            queue = playback.queue,
+                            currentIndex = playback.currentIndex,
+                            canUndo = playback.canUndoQueue,
+                            sortOption = queueSortOption,
+                            onSortChange = onQueueSortChange,
+                            onSelectIndex = onSelectQueueIndex,
+                            onMoveItem = onMoveQueueItem,
+                            onRemoveItem = onRemoveQueueItem,
+                            onUndo = onUndoQueue,
+                            onPlayNextItems = { items -> items.asReversed().forEach { onPlayNextCurrent(it) } },
+                            onAddToPlaylistItems = { items -> if (items.isNotEmpty()) onAddToPlaylistQueueItems(items) },
+                            onSaveQueueAsPlaylist = { items -> if (items.isNotEmpty()) onAddToPlaylistQueueItems(items) },
+                            onRemoveDuplicates = onRemoveDuplicatesQueue,
+                            onClearPlayed = onClearPlayedQueue,
+                            onClearUpcoming = onClearUpcomingQueue,
+                            onReshuffleUpcoming = onReshuffleUpcomingQueue,
+                            onStopAfterSong = {
+                                val turningOn = playback.repeatMode != SonoraRepeatMode.STOP_AFTER_TRACK
+                                onSetRepeatMode(if (turningOn) SonoraRepeatMode.STOP_AFTER_TRACK else SonoraRepeatMode.OFF)
+                                gestureFeedback = if (turningOn) "Stopping after this song" else "Stop after song off"
+                            },
+                            onLoadSimilarSuggestions = onLoadSimilarSuggestions,
+                            onAddSimilarTracks = onAddSimilarTracks,
+                            listState = queueListState,
+                            showDragPill = true,
+                            fillAvailableHeight = true,
+                            headerDragModifier = Modifier.draggable(
+                                state = queueHeaderDragState,
+                                orientation = Orientation.Vertical,
+                                onDragStarted = { queueDragStartValue = queueDraggableState.currentValue },
+                                onDragStopped = { velocity ->
+                                    val s = queueDragStartValue
+                                    queueDragStartValue = null
+                                    settleQueue(velocity, s)
+                                }
+                            ),
+                            listNestedScrollModifier = Modifier.nestedScroll(queueNestedScrollConnection),
+                            onDismiss = closeQueue
+                        )
+                    }
                 }
             }
         }
@@ -1356,6 +1550,24 @@ fun SonoraPlayerOverlay(
                 onSelectNowPlayingDesign(design)
             },
             onDismiss = { showDesignPickerSheet = false }
+        )
+    }
+
+    if (showQuoteCardDialog) {
+        NowPlayingQuoteCardDialog(
+            item = currentItem,
+            initialQuote = lyricSnippet ?: trackNotes.firstOrNull()?.body,
+            onDismiss = { showQuoteCardDialog = false }
+        )
+    }
+
+    if (showSpeedDialog) {
+        NowPlayingSpeedDialog(
+            initialSpeed = playbackSpeed,
+            initialPitchSemitones = pitchSemitones,
+            initialLinkSpeedPitch = linkSpeedAndPitch,
+            onApply = onSetPlaybackParams,
+            onDismiss = { showSpeedDialog = false }
         )
     }
 }

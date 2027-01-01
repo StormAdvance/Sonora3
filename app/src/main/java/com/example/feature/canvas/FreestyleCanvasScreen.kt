@@ -1,13 +1,23 @@
 package com.example.feature.canvas
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -57,6 +67,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -164,6 +175,8 @@ fun FreestyleCanvasScreen(
     var showBoardManager by remember { mutableStateOf(false) }
     var showAddDialog by remember { mutableStateOf(false) }
     var addDialogInitialTab by remember { mutableStateOf(CanvasItemType.SONG) }
+    var fabExpanded by remember { mutableStateOf(false) }
+    BackHandler(enabled = fabExpanded) { fabExpanded = false }
     var guides by remember { mutableStateOf<List<AlignmentGuide>>(emptyList()) }
     var boardWidthDp by remember { mutableFloatStateOf(380f) }
     var boardHeightDp by remember { mutableFloatStateOf(620f) }
@@ -225,7 +238,6 @@ fun FreestyleCanvasScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(cs.background)
             .statusBarsPadding()
             .testTag("freestyle_canvas_screen")
     ) {
@@ -598,15 +610,106 @@ fun FreestyleCanvasScreen(
             }
         }
 
-        // Floating Add Button
-        FloatingActionButton(
-            onClick = { addDialogInitialTab = CanvasItemType.SONG; showAddDialog = true },
+        // Outside-tap scrim while expandable FAB menu is open
+        AnimatedVisibility(
+            visible = fabExpanded,
+            enter = fadeIn(spring()),
+            exit = fadeOut(spring()),
+            modifier = Modifier.fillMaxSize().zIndex(40f)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.28f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { fabExpanded = false }
+                    )
+            )
+        }
+
+        // Expandable M3 FAB menu with 5 labelled items: Song, Album, Playlist, Note, More
+        val fabItems = remember {
+            listOf(
+                Triple("Song", Icons.Rounded.MusicNote, CanvasItemType.SONG),
+                Triple("Album", Icons.Rounded.Album, CanvasItemType.ALBUM),
+                Triple("Playlist", Icons.Rounded.PlaylistPlay, CanvasItemType.PLAYLIST),
+                Triple("Note", Icons.Rounded.StickyNote2, CanvasItemType.NOTE),
+                Triple("More", Icons.Rounded.DashboardCustomize, CanvasItemType.GROUP)
+            )
+        }
+        val fabRotation by animateFloatAsState(
+            targetValue = if (fabExpanded) 45f else 0f,
+            animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
+            label = "canvas_fab_rot"
+        )
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 18.dp, bottom = bottomPadding + 16.dp)
-                .testTag("canvas_add_fab")
+                .zIndex(50f)
         ) {
-            Icon(Icons.Rounded.Add, contentDescription = "Add item to canvas")
+            AnimatedVisibility(
+                visible = fabExpanded,
+                enter = fadeIn(spring()) + scaleIn(initialScale = 0.85f, animationSpec = spring(dampingRatio = 0.68f)),
+                exit = fadeOut(spring()) + scaleOut(targetScale = 0.85f)
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    fabItems.forEach { (label, icon, targetType) ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .clickable {
+                                    fabExpanded = false
+                                    addDialogInitialTab = targetType
+                                    showAddDialog = true
+                                }
+                                .testTag("canvas_fab_item_${label.lowercase()}")
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = cs.surfaceContainerHigh,
+                                shadowElevation = 3.dp
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = cs.onSurface,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                            SmallFloatingActionButton(
+                                onClick = {
+                                    fabExpanded = false
+                                    addDialogInitialTab = targetType
+                                    showAddDialog = true
+                                },
+                                containerColor = cs.secondaryContainer,
+                                contentColor = cs.onSecondaryContainer
+                            ) {
+                                Icon(icon, contentDescription = "Add $label")
+                            }
+                        }
+                    }
+                }
+            }
+            FloatingActionButton(
+                onClick = { fabExpanded = !fabExpanded },
+                modifier = Modifier.testTag("canvas_add_fab")
+            ) {
+                Icon(
+                    Icons.Rounded.Add,
+                    contentDescription = if (fabExpanded) "Close add menu" else "Add item to canvas",
+                    modifier = Modifier.graphicsLayer { rotationZ = fabRotation }
+                )
+            }
         }
     }
 

@@ -289,8 +289,18 @@ data class SonoraSettings(
     // Task 7: Songs hidden from library (matched by audio fingerprint)
     val hiddenTrackFingerprints: Set<String> = emptySet(),
     // Part 1 Phase 3.2: Customizable song card swipe actions
-    val swipeActions: SwipeActionsConfig = SwipeActionsConfig.Default
+    val swipeActions: SwipeActionsConfig = SwipeActionsConfig.Default,
+    // Fixes & Features: customizable Now Playing bar, per-tab pinch density, Smart EQ preset, in-app updates
+    val nowPlayingButtonsConfig: NowPlayingButtonsConfig = NowPlayingButtonsConfig.Default,
+    val libraryDensityByTab: Map<String, LibraryDensityStep> = emptyMap(),
+    val smartEqPresetEnabled: Boolean = false,
+    val smartEqFallbackPresetId: String = "flat",
+    val autoCheckUpdatesEnabled: Boolean = true,
+    val lastUpdateCheckMs: Long = 0L,
+    val skippedUpdateVersion: String = ""
 ) {
+    fun densityForTab(tabId: String): LibraryDensityStep =
+        libraryDensityByTab[tabId.uppercase()] ?: LibraryDensityStep.defaultForTab(tabId)
     fun effectiveHomeTab(): NavTab {
         val visible = visibleOrderedTabs()
         return visible.firstOrNull { it.id.equals(homeTabId, ignoreCase = true) } ?: visible.first()
@@ -418,6 +428,14 @@ class SettingsRepository(private val context: Context) {
         // Part 1 Phase 2.4 & 3.2: Independent scan filters & swipe actions
         val SCAN_FILTER_JSON = stringPreferencesKey("scan_filter_config_json")
         val SWIPE_ACTIONS_JSON = stringPreferencesKey("swipe_actions_config_json")
+        // Fixes & Features keys
+        val NOW_PLAYING_BUTTONS_JSON = stringPreferencesKey("now_playing_buttons_config_json")
+        val LIBRARY_DENSITY_BY_TAB_JSON = stringPreferencesKey("library_density_by_tab_json")
+        val SMART_EQ_ENABLED = booleanPreferencesKey("smart_eq_preset_enabled")
+        val SMART_EQ_FALLBACK_PRESET = stringPreferencesKey("smart_eq_fallback_preset_id")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates_enabled")
+        val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+        val SKIPPED_UPDATE_VERSION = stringPreferencesKey("skipped_update_version")
     }
 
     val settingsFlow: Flow<SonoraSettings> = context.sonoraDataStore.data.map { prefs ->
@@ -490,7 +508,14 @@ class SettingsRepository(private val context: Context) {
             mixReshuffleSeed = prefs[Keys.MIX_RESHUFFLE_SEED] ?: 0,
             mixReshuffleEpochDay = prefs[Keys.MIX_RESHUFFLE_EPOCH_DAY] ?: 0L,
             hiddenTrackFingerprints = prefs[Keys.HIDDEN_TRACK_FPS] ?: emptySet(),
-            swipeActions = SwipeActionsConfig.fromJson(prefs[Keys.SWIPE_ACTIONS_JSON])
+            swipeActions = SwipeActionsConfig.fromJson(prefs[Keys.SWIPE_ACTIONS_JSON]),
+            nowPlayingButtonsConfig = NowPlayingButtonsConfig.fromJson(prefs[Keys.NOW_PLAYING_BUTTONS_JSON]),
+            libraryDensityByTab = LibraryDensityStep.decodeMap(prefs[Keys.LIBRARY_DENSITY_BY_TAB_JSON]),
+            smartEqPresetEnabled = prefs[Keys.SMART_EQ_ENABLED] ?: false,
+            smartEqFallbackPresetId = prefs[Keys.SMART_EQ_FALLBACK_PRESET] ?: "flat",
+            autoCheckUpdatesEnabled = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+            lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L,
+            skippedUpdateVersion = prefs[Keys.SKIPPED_UPDATE_VERSION] ?: ""
         )
     }
 
@@ -900,6 +925,41 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun setNowPlayingButtonsConfig(config: NowPlayingButtonsConfig) {
+        context.sonoraDataStore.edit { prefs ->
+            prefs[Keys.NOW_PLAYING_BUTTONS_JSON] = config.toJson()
+        }
+    }
+
+    suspend fun setLibraryDensityForTab(tabId: String, step: LibraryDensityStep) {
+        val key = tabId.uppercase()
+        context.sonoraDataStore.edit { prefs ->
+            val map = LibraryDensityStep.decodeMap(prefs[Keys.LIBRARY_DENSITY_BY_TAB_JSON]).toMutableMap()
+            map[key] = step
+            prefs[Keys.LIBRARY_DENSITY_BY_TAB_JSON] = LibraryDensityStep.encodeMap(map)
+        }
+    }
+
+    suspend fun setSmartEqPresetEnabled(enabled: Boolean) {
+        context.sonoraDataStore.edit { it[Keys.SMART_EQ_ENABLED] = enabled }
+    }
+
+    suspend fun setSmartEqFallbackPresetId(presetId: String) {
+        context.sonoraDataStore.edit { it[Keys.SMART_EQ_FALLBACK_PRESET] = presetId }
+    }
+
+    suspend fun setAutoCheckUpdatesEnabled(enabled: Boolean) {
+        context.sonoraDataStore.edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
+    }
+
+    suspend fun setLastUpdateCheckMs(epochMs: Long) {
+        context.sonoraDataStore.edit { it[Keys.LAST_UPDATE_CHECK_MS] = epochMs }
+    }
+
+    suspend fun setSkippedUpdateVersion(version: String) {
+        context.sonoraDataStore.edit { it[Keys.SKIPPED_UPDATE_VERSION] = version }
+    }
+
     suspend fun restoreAppSettings(
         refreshOnStartup: Boolean,
         refreshOnFileChange: Boolean,
@@ -915,7 +975,12 @@ class SettingsRepository(private val context: Context) {
         mixReshuffleEpochDay: Long,
         hiddenTrackFingerprints: Set<String> = emptySet(),
         scanFilterConfigJson: String = "",
-        swipeActionsConfigJson: String = ""
+        swipeActionsConfigJson: String = "",
+        nowPlayingButtonsConfigJson: String = "",
+        libraryDensityByTabJson: String = "",
+        smartEqPresetEnabled: Boolean = false,
+        smartEqFallbackPresetId: String = "flat",
+        autoCheckUpdatesEnabled: Boolean = true
     ) {
         context.sonoraDataStore.edit { prefs ->
             prefs[Keys.REFRESH_ON_STARTUP] = refreshOnStartup
@@ -937,6 +1002,15 @@ class SettingsRepository(private val context: Context) {
             if (swipeActionsConfigJson.isNotBlank()) {
                 prefs[Keys.SWIPE_ACTIONS_JSON] = swipeActionsConfigJson
             }
+            if (nowPlayingButtonsConfigJson.isNotBlank()) {
+                prefs[Keys.NOW_PLAYING_BUTTONS_JSON] = nowPlayingButtonsConfigJson
+            }
+            if (libraryDensityByTabJson.isNotBlank()) {
+                prefs[Keys.LIBRARY_DENSITY_BY_TAB_JSON] = libraryDensityByTabJson
+            }
+            prefs[Keys.SMART_EQ_ENABLED] = smartEqPresetEnabled
+            prefs[Keys.SMART_EQ_FALLBACK_PRESET] = smartEqFallbackPresetId.ifBlank { "flat" }
+            prefs[Keys.AUTO_CHECK_UPDATES] = autoCheckUpdatesEnabled
         }
     }
 

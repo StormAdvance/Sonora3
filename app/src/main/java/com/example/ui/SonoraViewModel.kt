@@ -12,6 +12,7 @@ import com.example.core.audio.dsp.DspConfig
 import com.example.core.audio.playback.PlaybackUiState
 import com.example.core.audio.playback.SonoraPlayerController
 import com.example.core.audio.playback.SonoraRepeatMode
+import com.example.core.audio.playback.SonoraShuffleMode
 import com.example.core.designsystem.ThemeConfig
 import com.example.core.designsystem.ThemeMode
 import com.example.core.library.data.LibraryRepository
@@ -384,6 +385,184 @@ class SonoraViewModel @Inject constructor(
                 }
             }
         }
+        viewModelScope.launch {
+            combine(
+                playbackState.map { it.currentItem?.trackId to it.currentItem?.instanceId }.distinctUntilChanged(),
+                settings.map { it.smartEqPresetEnabled to it.smartEqFallbackPresetId }.distinctUntilChanged()
+            ) { (trackId, instanceId), (enabled, fallbackId) ->
+                Triple(trackId, instanceId, enabled to fallbackId)
+            }.collect { (trackId, instanceId, smartPair) ->
+                val (enabled, fallbackId) = smartPair
+                if (!enabled || trackId == null || instanceId == null) return@collect
+                if (manualEqOverrideInstanceId == instanceId) return@collect
+                val genre = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    allTracks.value.firstOrNull { it.id == trackId }?.genre
+                        ?: runCatching { database.trackDao().getTrackById(trackId)?.genre }.getOrNull()
+                }
+                val matched = com.example.core.audio.dsp.BuiltInEqPresets.matchGenre(genre, fallbackId)
+                _activeEqPresetName.value = matched.name
+                rampToEqPreset(matched)
+            }
+        }
+    }
+
+    private val _activeEqPresetName = MutableStateFlow<String?>(null)
+    val activeEqPresetName: StateFlow<String?> = _activeEqPresetName.asStateFlow()
+    private var manualEqOverrideInstanceId: Long? = null
+    private var eqRampJob: Job? = null
+
+    fun markManualEqChange() {
+        manualEqOverrideInstanceId = playerController.state.value.currentItem?.instanceId
+        eqRampJob?.cancel()
+        _activeEqPresetName.value = null
+    }
+
+    fun applyBuiltInEqPreset(preset: com.example.core.audio.dsp.BuiltInEqPreset) {
+        manualEqOverrideInstanceId = playerController.state.value.currentItem?.instanceId
+        _activeEqPresetName.value = preset.name
+        rampToEqPreset(preset)
+    }
+
+    fun setSmartEqPresetEnabled(enabled: Boolean) {
+        if (enabled) manualEqOverrideInstanceId = null
+        viewModelScope.launch { settingsRepo.setSmartEqPresetEnabled(enabled) }
+    }
+
+    fun setSmartEqFallbackPresetId(presetId: String) {
+        viewModelScope.launch { settingsRepo.setSmartEqFallbackPresetId(presetId) }
+    }
+
+    private fun rampToEqPreset(preset: com.example.core.audio.dsp.BuiltInEqPreset) {
+        eqRampJob?.cancel()
+        eqRampJob = viewModelScope.launch {
+            val startCfg = hub.dspConfig.value
+            val count = startCfg.eqBandCount.coerceIn(10, 31)
+            val targetGains = preset.gainsForBandCount(count)
+            val startGains = List(count) { i -> startCfg.eqGainsDb.getOrElse(i) { 0f } }
+            val startPreamp = startCfg.preampDb
+            val targetPreamp = preset.preampDb
+            val steps = 6
+            for (step in 1..steps) {
+                val frac = step.toFloat() / steps.toFloat()
+                val nextGains = List(count) { i ->
+                    startGains[i] + (targetGains[i] - startGains[i]) * frac
+                }
+                val nextPreamp = startPreamp + (targetPreamp - startPreamp) * frac
+                hub.updateDspConfig { cfg ->
+                    cfg.copy(
+                        eqEnabled = true,
+                        eqGainsDb = nextGains,
+                        preampDb = nextPreamp
+                    )
+                }
+                if (step < steps) delay(30L)
+            }
+        }
+    }
+
+    fun setNowPlayingButtonsConfig(config: com.example.core.library.data.prefs.NowPlayingButtonsConfig) {
+        viewModelScope.launch { settingsRepo.setNowPlayingButtonsConfig(config) }
+    }
+
+    fun setLibraryDensityForTab(tabId: String, step: com.example.core.library.data.prefs.LibraryDensityStep) {
+        viewModelScope.launch { settingsRepo.setLibraryDensityForTab(tabId, step) }
+    }
+
+    // ── In-app GitHub Releases updater ──────────────────────────────────────────────────────────
+    private val _availableUpdateRelease = MutableStateFlow<com.example.core.companion.AppUpdateRelease?>(null)
+    val availableUpdateRelease: StateFlow<com.example.core.companion.AppUpdateRelease?> = _availableUpdateRelease.asStateFlow()
+
+    private val _updateDownloadState = MutableStateFlow<com.example.core.companion.AppUpdateDownloadState>(
+        com.example.core.companion.AppUpdateDownloadState.Idle
+    )
+    val updateDownloadState: StateFlow<com.example.core.companion.AppUpdateDownloadState> = _updateDownloadState.asStateFlow()
+
+    private val _checkingUpdates = MutableStateFlow(false)
+    val checkingUpdates: StateFlow<Boolean> = _checkingUpdates.asStateFlow()
+
+    private val _updateStatusMessage = MutableStateFlow<String?>(null)
+    val updateStatusMessage: StateFlow<String?> = _updateStatusMessage.asStateFlow()
+
+    fun setAutoCheckUpdatesEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setAutoCheckUpdatesEnabled(enabled) }
+    }
+
+    fun checkForUpdates(manual: Boolean) {
+        if (_checkingUpdates.value) return
+        val s = settings.value
+        if (!manual && !com.example.core.companion.AppUpdateManager.shouldRunAutoCheck(s.autoCheckUpdatesEnabled, s.lastUpdateCheckMs)) {
+            return
+        }
+        viewModelScope.launch {
+            _checkingUpdates.value = true
+            if (manual) _updateStatusMessage.value = null
+            try {
+                settingsRepo.setLastUpdateCheckMs(System.currentTimeMillis())
+                when (val res = com.example.core.companion.AppUpdateManager.checkLatestRelease(
+                    currentVersionName = com.example.BuildConfig.VERSION_NAME,
+                    skippedVersion = s.skippedUpdateVersion,
+                    isManual = manual
+                )) {
+                    is com.example.core.companion.AppUpdateCheckResult.UpdateAvailable -> {
+                        _availableUpdateRelease.value = res.release
+                        _updateDownloadState.value = com.example.core.companion.AppUpdateDownloadState.Idle
+                        if (manual) _updateStatusMessage.value = "Update ${res.release.tagName} available"
+                    }
+                    is com.example.core.companion.AppUpdateCheckResult.UpToDate -> {
+                        if (manual) _updateStatusMessage.value = "You're on the latest version (${res.currentVersion})"
+                    }
+                    is com.example.core.companion.AppUpdateCheckResult.ManualError -> {
+                        if (manual) _updateStatusMessage.value = res.message
+                    }
+                    com.example.core.companion.AppUpdateCheckResult.SilentFailure -> Unit
+                }
+            } finally {
+                _checkingUpdates.value = false
+            }
+        }
+    }
+
+    fun startUpdateDownload() {
+        val release = _availableUpdateRelease.value ?: return
+        if (_updateDownloadState.value is com.example.core.companion.AppUpdateDownloadState.Downloading ||
+            _updateDownloadState.value is com.example.core.companion.AppUpdateDownloadState.Verifying
+        ) return
+        viewModelScope.launch {
+            _updateDownloadState.value = com.example.core.companion.AppUpdateDownloadState.Downloading(0f, 0L, 0L)
+            val result = com.example.core.companion.AppUpdateManager.downloadAndVerifyApk(
+                context = appContext,
+                release = release,
+                onProgress = { progress -> _updateDownloadState.value = progress }
+            )
+            _updateDownloadState.value = result
+            if (result is com.example.core.companion.AppUpdateDownloadState.ReadyToInstall) {
+                com.example.core.companion.AppUpdateManager.launchApkInstaller(appContext, result.apkFile)
+            }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _availableUpdateRelease.value = null
+        _updateDownloadState.value = com.example.core.companion.AppUpdateDownloadState.Idle
+    }
+
+    fun skipAvailableUpdate() {
+        val tag = _availableUpdateRelease.value?.tagName ?: return
+        viewModelScope.launch { settingsRepo.setSkippedUpdateVersion(tag) }
+        dismissUpdateDialog()
+    }
+
+    fun onResumeCheckInstallPermission() {
+        val state = _updateDownloadState.value
+        if (state is com.example.core.companion.AppUpdateDownloadState.NeedsInstallPermission) {
+            val canInstall = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                appContext.packageManager.canRequestPackageInstalls()
+            } else true
+            if (canInstall) {
+                _updateDownloadState.value = com.example.core.companion.AppUpdateDownloadState.ReadyToInstall(state.apkFile)
+                com.example.core.companion.AppUpdateManager.launchApkInstaller(appContext, state.apkFile)
+            }
+        }
     }
 
     fun setAlbumArtAccent(@Suppress("UNUSED_PARAMETER") color: Color?) {
@@ -471,7 +650,15 @@ class SonoraViewModel @Inject constructor(
     }
 
     fun cycleShuffle() {
-        playerController.cycleShuffle()
+        playerController.toggleShuffle()
+    }
+
+    fun toggleShuffle() {
+        playerController.toggleShuffle()
+    }
+
+    fun setShuffleMode(mode: SonoraShuffleMode) {
+        playerController.setShuffleMode(mode)
     }
 
     fun cycleRepeat() {

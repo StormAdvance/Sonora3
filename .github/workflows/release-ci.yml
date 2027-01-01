@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - main
-    tags:
-      - "v*"
   pull_request:
     branches:
       - main
@@ -232,42 +230,3 @@ jobs:
       - name: Clean up keystore files
         if: always()
         run: rm -f "${RUNNER_TEMP}/my-upload-key.jks" "${RUNNER_TEMP}/ci-ephemeral-upload.jks"
-
-  github-release:
-    name: Publish GitHub Release
-    needs: build-release
-    if: startsWith(github.ref, 'refs/tags/v') && needs.build-release.outputs.signed == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-
-    permissions:
-      contents: write
-
-    steps:
-      - name: Download signed APK
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ needs.build-release.outputs.artifact_prefix }}-apk
-          path: dist
-
-      - name: Download signed AAB
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ needs.build-release.outputs.artifact_prefix }}-aab
-          path: dist
-
-      - name: Download R8 mapping files
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ needs.build-release.outputs.artifact_prefix }}-mapping
-          path: dist/mapping
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          generate_release_notes: true
-          files: |
-            dist/*.apk
-            dist/*.aab
-            dist/checksums.sha256
-            dist/mapping/*

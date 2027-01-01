@@ -16,16 +16,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FlipToBack
 import androidx.compose.material.icons.rounded.FlipToFront
@@ -58,6 +59,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.library.data.db.CanvasBoardEntity
 import com.example.core.library.data.db.CanvasItemEntity
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import com.example.core.library.data.db.CanvasItemType
 import com.example.core.library.data.db.CanvasSizePreset
 import com.example.core.library.data.db.MoodEntity
@@ -120,53 +123,59 @@ fun CanvasBoardManagerDialog(
                         Icon(Icons.Rounded.Add, contentDescription = "Create board")
                     }
                 }
+                val boardListState = rememberLazyListState()
+                val boardReorderState = rememberReorderableLazyListState(boardListState) { from, to ->
+                    onReorder(from.index, to.index)
+                }
                 LazyColumn(
+                    state = boardListState,
                     modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(boards.indices.toList(), key = { boards[it].id }) { idx ->
-                        val board = boards[idx]
-                        val isActive = board.id == activeBoardId
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isActive) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceContainer,
-                            onClick = { onSelect(board.id); onDismiss() },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                    itemsIndexed(boards, key = { _, b -> b.id }) { _, board ->
+                        ReorderableItem(boardReorderState, key = board.id) { isDragging ->
+                            val isActive = board.id == activeBoardId
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isActive) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainer,
+                                shadowElevation = if (isDragging) 6.dp else 0.dp,
+                                onClick = { onSelect(board.id); onDismiss() },
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    board.name,
-                                    style = MaterialTheme.typography.titleSmall.copy(
-                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    enabled = idx > 0,
-                                    onClick = { onReorder(idx, idx - 1) }
+                                Row(
+                                    modifier = Modifier.padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Move board earlier", modifier = Modifier.size(18.dp))
-                                }
-                                IconButton(
-                                    enabled = idx < boards.lastIndex,
-                                    onClick = { onReorder(idx, idx + 1) }
-                                ) {
-                                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Move board later", modifier = Modifier.size(18.dp))
-                                }
-                                IconButton(onClick = { editingBoard = board; editDraft = board.name }) {
-                                    Icon(Icons.Rounded.Edit, contentDescription = "Rename board", modifier = Modifier.size(18.dp))
-                                }
-                                IconButton(
-                                    enabled = boards.size > 1,
-                                    onClick = { onDelete(board) }
-                                ) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete board", modifier = Modifier.size(18.dp))
+                                    IconButton(
+                                        onClick = {},
+                                        modifier = Modifier.draggableHandle()
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.DragHandle,
+                                            contentDescription = "Drag to reorder ${board.name}",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Text(
+                                        board.name,
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(onClick = { editingBoard = board; editDraft = board.name }) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = "Rename board", modifier = Modifier.size(18.dp))
+                                    }
+                                    IconButton(
+                                        enabled = boards.size > 1,
+                                        onClick = { onDelete(board) }
+                                    ) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Delete board", modifier = Modifier.size(18.dp))
+                                    }
                                 }
                             }
                         }

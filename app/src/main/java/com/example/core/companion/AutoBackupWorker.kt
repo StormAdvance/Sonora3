@@ -111,7 +111,12 @@ class AutoBackupWorker(
                 mixReshuffleEpochDay = settings.mixReshuffleEpochDay,
                 hiddenTrackFingerprints = settings.hiddenTrackFingerprints,
                 scanFilterConfigJson = settings.scanSettings.scanFilterConfig.toJson(),
-                swipeActionsConfigJson = settings.swipeActions.toJson()
+                swipeActionsConfigJson = settings.swipeActions.toJson(),
+                nowPlayingButtonsConfigJson = settings.nowPlayingButtonsConfig.toJson(),
+                libraryDensityByTabJson = com.example.core.library.data.prefs.LibraryDensityStep.encodeMap(settings.libraryDensityByTab),
+                smartEqPresetEnabled = settings.smartEqPresetEnabled,
+                smartEqFallbackPresetId = settings.smartEqFallbackPresetId,
+                autoCheckUpdatesEnabled = settings.autoCheckUpdatesEnabled
             )
 
         suspend fun writeZipBackupToFolder(

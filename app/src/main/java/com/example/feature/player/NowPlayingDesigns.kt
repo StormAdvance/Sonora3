@@ -153,7 +153,7 @@ import kotlin.math.sin
  * Zero-delay juicy bouncy Material 3 Expressive press response used on every Now Playing button.
  */
 @Composable
-private fun Modifier.instantBouncyPress(
+internal fun Modifier.instantBouncyPress(
     interactionSource: MutableInteractionSource,
     pressedScale: Float = 0.80f
 ): Modifier {
@@ -200,7 +200,17 @@ data class NowPlayingCallbacks(
     val onOpenAlbum: (String) -> Unit,
     val onRestartTrack: () -> Unit = { onSeekTo(0L) },
     val onOpenGenre: (String) -> Unit = {},
-    val onSetRatingHalfStars: ((Int) -> Unit)? = null
+    val onSetRatingHalfStars: ((Int) -> Unit)? = null,
+    val onSetShuffleMode: (SonoraShuffleMode) -> Unit = {},
+    val onOpenSleepTimer: () -> Unit = {},
+    val onCycleAbLoop: () -> Unit = {},
+    val onOpenQuoteCard: () -> Unit = {},
+    val onOpenEqualizer: () -> Unit = {},
+    val onAddToPlaylist: () -> Unit = {},
+    val onAddToCanvas: () -> Unit = {},
+    val onAddQuickBookmark: () -> Unit = {},
+    val onShareTrack: () -> Unit = {},
+    val onOpenPlaybackSpeed: () -> Unit = {}
 )
 
 @Stable
@@ -231,7 +241,14 @@ class NowPlayingStageContext(
     val onArtAction: (com.example.core.designsystem.AlbumArtGestureAction) -> Unit = {},
     val onSwipeNext: () -> Unit = {},
     val onSwipePrev: () -> Unit = {},
-    isPlaying: Boolean = false
+    isPlaying: Boolean = false,
+    buttonsConfig: com.example.core.library.data.prefs.NowPlayingButtonsConfig = com.example.core.library.data.prefs.NowPlayingButtonsConfig.Default,
+    isEditingButtons: Boolean = false,
+    val onUpdateButtonsConfig: (com.example.core.library.data.prefs.NowPlayingButtonsConfig) -> Unit = {},
+    val onEnterEditButtonsMode: () -> Unit = {},
+    val onExitEditButtonsMode: () -> Unit = {},
+    currentDesign: NowPlayingDesignId = NowPlayingDesignId.EXPRESSIVE,
+    metaIsEmpty: Boolean = true
 ) {
     var controlsEnabled by mutableStateOf(controlsEnabled)
     var bookmarkFractions by mutableStateOf(bookmarkFractions)
@@ -249,6 +266,10 @@ class NowPlayingStageContext(
     var currentQueueIndex by mutableIntStateOf(currentQueueIndex)
     var displayAccentColor by mutableStateOf(displayAccentColor)
     var isPlaying by mutableStateOf(isPlaying)
+    var buttonsConfig by mutableStateOf(buttonsConfig)
+    var isEditingButtons by mutableStateOf(isEditingButtons)
+    var currentDesign by mutableStateOf(currentDesign)
+    var metaIsEmpty by mutableStateOf(metaIsEmpty)
 }
 
 /**
@@ -302,6 +323,9 @@ fun NowPlayingDesignStage(
             com.example.core.designsystem.SonoraColorEngine.toneColor(tokens.accentSeedColor, tone = 95f, chromaScale = 0.28f).copy(alpha = 0.34f)
         }
     }
+    val stageCtx = LocalNowPlayingStageContext.current
+    stageCtx.currentDesign = design
+    stageCtx.metaIsEmpty = metaPreview.isEmpty
     Box(modifier = modifier.fillMaxSize().background(stageTint)) {
         when (design) {
             NowPlayingDesignId.EXPRESSIVE -> ExpressiveDesign(playback, currentItem, forwardDirection, metaPreview, hasLyrics, cb, Modifier.fillMaxSize())
@@ -613,18 +637,41 @@ private fun TransportControls(
     ) {
         val shuffleOn = playback.shuffleMode != SonoraShuffleMode.OFF
         val shuffleInter = remember { MutableInteractionSource() }
-        IconButton(
-            interactionSource = shuffleInter,
-            onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                cb.onCycleShuffle()
-            },
-            modifier = Modifier.instantBouncyPress(shuffleInter, 0.78f)
+        var showShuffleMenu by remember { mutableStateOf(false) }
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .instantBouncyPress(shuffleInter, 0.78f)
+                .clip(CircleShape)
+                .background(if (shuffleOn) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else Color.Transparent)
+                .combinedClickable(
+                    interactionSource = shuffleInter,
+                    indication = androidx.compose.material3.ripple(),
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        cb.onCycleShuffle()
+                    },
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        showShuffleMenu = true
+                    }
+                )
+                .testTag("np_shuffle_button"),
+            contentAlignment = Alignment.Center
         ) {
             Icon(
                 Icons.Rounded.Shuffle,
-                contentDescription = "Shuffle: ${playback.shuffleMode.label}",
+                contentDescription = "Shuffle: ${playback.shuffleMode.label} (hold for mode)",
                 tint = if (shuffleOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            ShuffleModeDropdownMenu(
+                expanded = showShuffleMenu,
+                currentMode = playback.shuffleMode,
+                onSelectMode = { mode ->
+                    showShuffleMenu = false
+                    cb.onSetShuffleMode(mode)
+                },
+                onDismiss = { showShuffleMenu = false }
             )
         }
 
@@ -727,50 +774,15 @@ private fun TransportControls(
 
 @Composable
 private fun UtilityActionStrip(playback: PlaybackUiState, cb: NowPlayingCallbacks, hasLyrics: Boolean = false) {
-    Row(modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        val items = listOf(
-            Triple(Icons.Rounded.BarChart, "Stats", cb.onOpenStats),
-            Triple(if (playback.isCurrentFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder, "Like", cb.onToggleFavorite),
-            Triple(Icons.Rounded.BookmarkBorder, "Organize", cb.onOpenOrganize),
-            Triple(Icons.Rounded.Lyrics, "Lyrics", cb.onOpenLyrics),
-            Triple(Icons.Rounded.QueueMusic, "Queue", cb.onOpenQueue)
-        )
-        items.forEachIndexed { idx, (icon, label, action) ->
-            val liked = idx == 1 && playback.isCurrentFavorite
-            val lyricsGlow = idx == 3 && hasLyrics
-            val inter = remember { MutableInteractionSource() }
-            val shape = RoundedCornerShape(
-                topStart = if (idx == 0) 24.dp else 8.dp,
-                bottomStart = if (idx == 0) 24.dp else 8.dp,
-                topEnd = if (idx == items.lastIndex) 24.dp else 8.dp,
-                bottomEnd = if (idx == items.lastIndex) 24.dp else 8.dp
-            )
-            Surface(
-                shape = shape,
-                color = when {
-                    liked -> MaterialTheme.colorScheme.errorContainer
-                    lyricsGlow -> MaterialTheme.colorScheme.primaryContainer
-                    else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f)
-                },
-                onClick = action,
-                interactionSource = inter,
-                modifier = Modifier.weight(1f).height(54.dp).instantBouncyPress(inter, 0.88f).testTag("np_action_$label")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        icon,
-                        contentDescription = label,
-                        tint = when {
-                            liked -> MaterialTheme.colorScheme.onErrorContainer
-                            lyricsGlow -> MaterialTheme.colorScheme.onPrimaryContainer
-                            else -> MaterialTheme.colorScheme.onSurface
-                        },
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
-        }
-    }
+    val stageCtx = LocalNowPlayingStageContext.current
+    NowPlayingCustomizableButtonBar(
+        design = stageCtx.currentDesign,
+        playback = playback,
+        hasLyrics = hasLyrics,
+        metaIsEmpty = stageCtx.metaIsEmpty,
+        cb = cb,
+        style = NowPlayingButtonBarStyle.UTILITY
+    )
 }
 
 /**
@@ -1544,106 +1556,19 @@ private fun ExpressiveControlsBlock(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Lifted, bolder connected bottom segmented button group with glowing Lyrics accent when available
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                val shuffleOn = playback.shuffleMode != SonoraShuffleMode.OFF
-                val repeatOn = playback.repeatMode != SonoraRepeatMode.OFF
-
-                ExpressiveGroupButton(
-                    icon = Icons.Rounded.Shuffle,
-                    label = "Shuffle",
-                    active = shuffleOn,
-                    index = 0,
-                    count = 6,
-                    activeBg = activePillBg,
-                    inactiveBg = softChipBg,
-                    activeTint = onActivePill,
-                    inactiveTint = onBg,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        cb.onCycleShuffle()
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                ExpressiveGroupButton(
-                    icon = if (playback.isCurrentFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                    label = "Like",
-                    active = playback.isCurrentFavorite,
-                    index = 1,
-                    count = 6,
-                    activeBg = cs.errorContainer,
-                    inactiveBg = softChipBg,
-                    activeTint = cs.onErrorContainer,
-                    inactiveTint = onBg,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        cb.onToggleFavorite()
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                ExpressiveGroupButton(
-                    icon = Icons.Rounded.BookmarkBorder,
-                    label = "Organize",
-                    active = !meta.isEmpty,
-                    index = 2,
-                    count = 6,
-                    activeBg = activePillBg,
-                    inactiveBg = softChipBg,
-                    activeTint = onActivePill,
-                    inactiveTint = onBg,
-                    onClick = cb.onOpenOrganize,
-                    modifier = Modifier.weight(1f)
-                )
-                ExpressiveGroupButton(
-                    icon = Icons.Rounded.Lyrics,
-                    label = "Lyrics",
-                    active = hasLyrics,
-                    index = 3,
-                    count = 6,
-                    activeBg = cs.primaryContainer,
-                    inactiveBg = softChipBg,
-                    activeTint = cs.onPrimaryContainer,
-                    inactiveTint = onBg,
-                    onClick = cb.onOpenLyrics,
-                    modifier = Modifier.weight(1f)
-                )
-                ExpressiveGroupButton(
-                    icon = playback.repeatMode.icon(),
-                    label = "Repeat",
-                    active = repeatOn,
-                    index = 4,
-                    count = 6,
-                    activeBg = activePillBg,
-                    inactiveBg = softChipBg,
-                    activeTint = onActivePill,
-                    inactiveTint = onBg,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        cb.onCycleRepeat()
-                    },
-                    onLongClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        cb.onLongPressRepeat()
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                ExpressiveGroupButton(
-                    icon = Icons.Rounded.QueueMusic,
-                    label = "Queue",
-                    active = false,
-                    index = 5,
-                    count = 6,
-                    activeBg = activePillBg,
-                    inactiveBg = softChipBg,
-                    activeTint = onActivePill,
-                    inactiveTint = onBg,
-                    onClick = cb.onOpenQueue,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            // Customizable button bar (long-press any button or Settings -> Now Playing -> Buttons to edit in place)
+            NowPlayingCustomizableButtonBar(
+                design = NowPlayingDesignId.EXPRESSIVE,
+                playback = playback,
+                hasLyrics = hasLyrics,
+                metaIsEmpty = meta.isEmpty,
+                cb = cb,
+                style = NowPlayingButtonBarStyle.EXPRESSIVE,
+                activePillBg = activePillBg,
+                inactivePillBg = softChipBg,
+                activeTint = onActivePill,
+                inactiveTint = onBg
+            )
             Spacer(modifier = Modifier.height(6.dp))
             }
 }

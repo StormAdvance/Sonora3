@@ -454,6 +454,12 @@ fun SonoraAppShell(
 
     var collapseRequestCounter by remember { mutableIntStateOf(0) }
     var lyricsOpenRequestCounter by remember { mutableIntStateOf(0) }
+    var editButtonsRequestCounter by remember { mutableIntStateOf(0) }
+    val activeEqPresetName by viewModel.activeEqPresetName.collectAsStateWithLifecycle()
+    val availableUpdateRelease by viewModel.availableUpdateRelease.collectAsStateWithLifecycle()
+    val updateDownloadState by viewModel.updateDownloadState.collectAsStateWithLifecycle()
+    val checkingUpdates by viewModel.checkingUpdates.collectAsStateWithLifecycle()
+    val updateStatusMessage by viewModel.updateStatusMessage.collectAsStateWithLifecycle()
     var showTourReplay by remember { mutableStateOf(false) }
     val selectionHostState = remember { SonoraSelectionHostState() }
     val navRetapController = remember { com.example.core.ui.SonoraNavRetapController() }
@@ -674,6 +680,13 @@ fun SonoraAppShell(
         }
     }
 
+    // Check GitHub Releases at most once per day on launch when auto-check is enabled.
+    LaunchedEffect(settings.onboardingCompleted) {
+        if (settings.onboardingCompleted) {
+            viewModel.checkForUpdates(manual = false)
+        }
+    }
+
     // Task 1: Re-check user-chosen folders not covered by MediaStore on app resume.
     val lifecycleOwner = LocalLifecycleOwner.current
     var didSeeInitialResume by remember { mutableStateOf(false) }
@@ -685,6 +698,7 @@ fun SonoraAppShell(
     ) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onResumeCheckInstallPermission()
                 if (!didSeeInitialResume) {
                     didSeeInitialResume = true
                 } else if (
@@ -788,7 +802,10 @@ fun SonoraAppShell(
             onOpenAudioEngine = { pushSubScreen(AppSubScreen.AUDIO_ENGINE) },
             onOpenEditTabs = { showEditTabsSheet = true },
             onOpenAbout = { pushSubScreen(AppSubScreen.ABOUT) },
-            onBack = { popSubScreen() },
+            onBack = {
+                settingsInitialCategory = null
+                popSubScreen()
+            },
             onUpdateThemeConfig = viewModel::updateThemeConfig,
             onUpdateMultiValueConfig = viewModel::updateMultiValueConfig,
             onUpdateSongMetadataDisplay = viewModel::updateSongMetadataDisplay,
@@ -821,6 +838,11 @@ fun SonoraAppShell(
             onSetScanFilterConfig = viewModel::setScanFilterConfig,
             onUpdateSwipeActions = viewModel::updateSwipeActions,
             initialCategoryId = settingsInitialCategory,
+            onConsumeInitialCategory = { settingsInitialCategory = null },
+            onOpenNowPlayingButtons = {
+                popSubScreen()
+                editButtonsRequestCounter++
+            },
             onSelectBackupFolderPath = viewModel::setBackupFolderPath,
             onSetAutoBackupSchedule = viewModel::setAutoBackupSchedule,
             onSetAutoBackupKeepCount = viewModel::setAutoBackupKeepCount,
@@ -856,9 +878,20 @@ fun SonoraAppShell(
                 dspConfig = dspConfig,
                 presets = eqPresets,
                 capabilities = audioCaps,
-                onUpdateDsp = viewModel.hub::updateDspConfig,
+                onUpdateDsp = { transform ->
+                    viewModel.hub.updateDspConfig { prev ->
+                        val next = transform(prev)
+                        if (next.eqGainsDb != prev.eqGainsDb || next.eqEnabled != prev.eqEnabled || next.eqBandCount != prev.eqBandCount) {
+                            viewModel.markManualEqChange()
+                        }
+                        next
+                    }
+                },
                 onSavePreset = viewModel.hub::saveEqPreset,
-                onApplyPreset = viewModel.hub::applyEqPreset,
+                onApplyPreset = { preset ->
+                    viewModel.markManualEqChange()
+                    viewModel.hub.applyEqPreset(preset)
+                },
                 onDeletePreset = viewModel.hub::deleteEqPreset,
                 onImportAutoEq = viewModel.hub::importAutoEqText,
                 onSetGapless = viewModel::setGaplessEnabled,
@@ -871,7 +904,13 @@ fun SonoraAppShell(
                 onResetAudio = viewModel::resetAudioPreferences,
                 onBack = { popSubScreen() },
                 usbBitPerfectStatus = usbBitPerfectStatus,
-                onUpdateAudioPreferences = viewModel::updateAudioPreferences
+                onUpdateAudioPreferences = viewModel::updateAudioPreferences,
+                smartEqPresetEnabled = settings.smartEqPresetEnabled,
+                smartEqFallbackPresetId = settings.smartEqFallbackPresetId,
+                activeEqPresetName = activeEqPresetName,
+                onSetSmartEqPresetEnabled = viewModel::setSmartEqPresetEnabled,
+                onSetSmartEqFallbackPresetId = viewModel::setSmartEqFallbackPresetId,
+                onApplyBuiltInPreset = viewModel::applyBuiltInEqPreset
             )
         }
 
@@ -923,7 +962,14 @@ fun SonoraAppShell(
             }
         )
 
-        AppSubScreen.ABOUT -> AboutScreen(onBack = { popSubScreen() })
+        AppSubScreen.ABOUT -> AboutScreen(
+            onBack = { popSubScreen() },
+            autoCheckUpdates = settings.autoCheckUpdatesEnabled,
+            onToggleAutoCheckUpdates = viewModel::setAutoCheckUpdatesEnabled,
+            checkingUpdates = checkingUpdates,
+            updateStatusMessage = updateStatusMessage,
+            onCheckForUpdates = { viewModel.checkForUpdates(manual = true) }
+        )
 
         AppSubScreen.NONE -> {
             CompositionLocalProvider(
@@ -1066,6 +1112,22 @@ fun SonoraAppShell(
                                 selectionHostState.forceClear()
                             }
                         }
+                        var tabEntranceEpoch by remember { mutableIntStateOf(0) }
+                        var tabEntranceStartMs by remember { mutableStateOf(0L) }
+                        LaunchedEffect(activeTab) {
+                            tabEntranceEpoch++
+                            tabEntranceStartMs = android.os.SystemClock.elapsedRealtime()
+                        }
+                        val tabEntranceState = remember(tabEntranceEpoch, tabEntranceStartMs, settings.themeConfig.reduceMotion) {
+                            com.example.core.ui.TabEntranceState(
+                                epoch = tabEntranceEpoch,
+                                switchStartElapsedMs = tabEntranceStartMs,
+                                reduceMotion = settings.themeConfig.reduceMotion
+                            )
+                        }
+                        CompositionLocalProvider(
+                            com.example.core.ui.LocalSonoraTabEntranceState provides tabEntranceState
+                        ) {
                         AnimatedContent(
                             targetState = routeKey,
                             modifier = backdropMod,
@@ -1073,25 +1135,30 @@ fun SonoraAppShell(
                                 val reduce = settings.themeConfig.reduceMotion
                                 val isTabSwitch = initialState is NavTab && targetState is NavTab
                                 if (reduce) {
-                                    androidx.compose.animation.EnterTransition.None togetherWith
-                                        androidx.compose.animation.ExitTransition.None
+                                    fadeIn(animationSpec = androidx.compose.animation.core.tween(160)) togetherWith
+                                        fadeOut(animationSpec = androidx.compose.animation.core.tween(120))
                                 } else if (isTabSwitch) {
                                     val fromIdx = visibleTabOrder.indexOf(initialState as NavTab).coerceAtLeast(0)
                                     val toIdx = visibleTabOrder.indexOf(targetState as NavTab).coerceAtLeast(0)
                                     val dir = if (toIdx >= fromIdx) 1 else -1
-                                    val slideSpring = spring<androidx.compose.ui.unit.IntOffset>(
-                                        dampingRatio = 0.86f,
+                                    val overshootSpring = spring<androidx.compose.ui.unit.IntOffset>(
+                                        dampingRatio = 0.6f,
                                         stiffness = Spring.StiffnessMediumLow
                                     )
-                                    val fadeInSpec = androidx.compose.animation.core.tween<Float>(220)
-                                    val fadeOutSpec = androidx.compose.animation.core.tween<Float>(160)
+                                    val scaleSpring = spring<Float>(
+                                        dampingRatio = 0.6f,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                    val fadeInSpec = androidx.compose.animation.core.tween<Float>(200)
+                                    val fadeOutSpec = androidx.compose.animation.core.tween<Float>(140)
                                     (androidx.compose.animation.slideInHorizontally(
-                                        animationSpec = slideSpring,
-                                        initialOffsetX = { w -> dir * (w / 5) }
-                                    ) + fadeIn(animationSpec = fadeInSpec)) togetherWith (
+                                        animationSpec = overshootSpring,
+                                        initialOffsetX = { w -> dir * (w / 7) }
+                                    ) + scaleIn(initialScale = 0.95f, animationSpec = scaleSpring) +
+                                        fadeIn(animationSpec = fadeInSpec)) togetherWith (
                                         androidx.compose.animation.slideOutHorizontally(
-                                            animationSpec = slideSpring,
-                                            targetOffsetX = { w -> -dir * (w / 6) }
+                                            animationSpec = overshootSpring,
+                                            targetOffsetX = { w -> -dir * (w / 10) }
                                         ) + fadeOut(animationSpec = fadeOutSpec)
                                     )
                                 } else {
@@ -1265,7 +1332,11 @@ fun SonoraAppShell(
                                         onPlayNext = handlePlayNext,
                                         onAddToQueue = handleAddToQueue,
                                         onTriggerScan = { viewModel.refreshLibrary(userInitiated = true) },
-                                        onOpenSettings = { pushSubScreen(AppSubScreen.SETTINGS) },
+                                        onOpenSettings = {
+                                            settingsInitialCategory = null
+                                            android.util.Log.d("SonoraSettingsNav", "Opening Settings root from Home")
+                                            pushSubScreen(AppSubScreen.SETTINGS)
+                                        },
                                         onOpenFolders = { pushSubScreen(AppSubScreen.SCANNER) },
                                         onNavigateTab = { tab ->
                                             playlistStack = emptyList()
@@ -1450,30 +1521,25 @@ fun SonoraAppShell(
                                 }
                             }
                         }
+                        }
                     }
 
-                    // Behind-screen layer: moves up 8%, scales to 0.92, 32dp rounded corners, 50% black scrim.
+                    // Behind-screen content layer: ambient background & corner glow stay COMPLETELY STILL.
+                    // Only the foreground content pushes back gently (scale 1 -> 0.94, alpha 1 -> 0.35).
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
                                 val p = playerProgressProvider().coerceIn(0f, 1f)
                                 if (p > 0.001f) {
-                                    translationY = -playerTravelPx * 0.08f * p
-                                    val sc = lerp(1f, 0.92f, p)
+                                    val sc = lerp(1f, 0.94f, p)
                                     scaleX = sc
                                     scaleY = sc
-                                    shape = RoundedCornerShape(32.dp * p)
-                                    clip = true
+                                    alpha = lerp(1f, 0.35f, p)
                                 } else {
-                                    clip = false
-                                }
-                            }
-                            .drawWithContent {
-                                drawContent()
-                                val p = playerProgressProvider().coerceIn(0f, 1f)
-                                if (p > 0.001f) {
-                                    drawRect(Color.Black.copy(alpha = 0.50f * p))
+                                    scaleX = 1f
+                                    scaleY = 1f
+                                    alpha = 1f
                                 }
                             }
                             .then(
@@ -1683,6 +1749,7 @@ fun SonoraAppShell(
                         expandRequestCounter = expandRequestCounter,
                         collapseRequestCounter = collapseRequestCounter,
                         lyricsOpenRequestCounter = lyricsOpenRequestCounter,
+                        editButtonsRequestCounter = editButtonsRequestCounter,
                         snackbarHostState = snackbarHostState,
                         onOpenLyrics = { lyricsOpenRequestCounter++ },
                         onOpenSleepTimer = { showSleepTimerSheet = true },
@@ -1771,7 +1838,8 @@ fun SonoraAppShell(
             trackMoods.asSequence().filter { it.fingerprint == track.fingerprint }.map { it.moodId }.toSet()
         }
         CompositionLocalProvider(
-            com.example.core.ui.LocalArtworkCacheMap provides artCacheMap
+            com.example.core.ui.LocalArtworkCacheMap provides artCacheMap,
+            LocalSonoraCanvasActions provides canvasActions
         ) {
             SongActionsSheet(
                 request = req,
@@ -1906,6 +1974,25 @@ fun SonoraAppShell(
             onFinish = {
                 showTourReplay = false
                 viewModel.setHasSeenTour(true)
+            }
+        )
+    }
+
+    availableUpdateRelease?.let { release ->
+        com.example.core.companion.AppUpdateDialog(
+            release = release,
+            downloadState = updateDownloadState,
+            onUpdate = viewModel::startUpdateDownload,
+            onSkipVersion = viewModel::skipAvailableUpdate,
+            onDismiss = viewModel::dismissUpdateDialog,
+            onOpenReleasePage = {
+                com.example.core.companion.AppUpdateManager.openReleasePage(appContext, release.htmlUrl)
+            },
+            onGrantInstallPermission = {
+                com.example.core.companion.AppUpdateManager.openInstallUnknownAppsSettings(appContext)
+            },
+            onInstallReady = { apkFile ->
+                com.example.core.companion.AppUpdateManager.launchApkInstaller(appContext, apkFile)
             }
         )
     }

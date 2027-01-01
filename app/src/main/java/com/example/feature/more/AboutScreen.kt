@@ -17,9 +17,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -27,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -46,12 +51,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.example.core.companion.AppUpdateManager
 import com.example.core.crash.SonoraCrashHandler
 import com.example.core.ui.VinylSonicEmblem
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AboutScreen(onBack: () -> Unit) {
+fun AboutScreen(
+    onBack: () -> Unit,
+    autoCheckUpdates: Boolean = true,
+    onToggleAutoCheckUpdates: (Boolean) -> Unit = {},
+    checkingUpdates: Boolean = false,
+    updateStatusMessage: String? = null,
+    onCheckForUpdates: () -> Unit = {}
+) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -89,7 +102,7 @@ fun AboutScreen(onBack: () -> Unit) {
                             .fillMaxWidth()
                             .padding(vertical = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         VinylSonicEmblem(size = 84.dp)
                         Text(
@@ -97,13 +110,115 @@ fun AboutScreen(onBack: () -> Unit) {
                             style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold)
                         )
                         Text(
-                            text = "Version ${BuildConfig.VERSION_NAME}",
+                            text = "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Text(
+                            text = "Created by Haydar",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Favorite,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Made with love in Syria",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
 
+                // Updates & GitHub card
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Check for updates automatically",
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    Text(
+                                        text = "Checks GitHub Releases at most once a day on launch",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = autoCheckUpdates,
+                                    onCheckedChange = onToggleAutoCheckUpdates,
+                                    modifier = Modifier.testTag("about_auto_update_switch")
+                                )
+                            }
+                            if (!updateStatusMessage.isNullOrBlank()) {
+                                Text(
+                                    text = updateStatusMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Button(
+                                    onClick = onCheckForUpdates,
+                                    enabled = !checkingUpdates,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("about_check_updates_button")
+                                ) {
+                                    if (checkingUpdates) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Rounded.SystemUpdate,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.size(6.dp))
+                                    Text(if (checkingUpdates) "Checking..." else "Check for updates")
+                                }
+                                OutlinedButton(
+                                    onClick = { AppUpdateManager.openReleasePage(context, AppUpdateManager.REPO_HTML_URL) },
+                                    modifier = Modifier.testTag("about_github_button")
+                                ) {
+                                    Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.size(6.dp))
+                                    Text("GitHub")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Accurate Privacy & Permissions card
                 item {
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
@@ -117,7 +232,7 @@ fun AboutScreen(onBack: () -> Unit) {
                         ) {
                             Icon(Icons.Rounded.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Text(
-                                text = "Offline-first local music player. No accounts, no tracking, no ads, and no All Files Access permission.",
+                                text = "Local-first music player. No accounts, no tracking, and no ads. Uses All Files Access (MANAGE_EXTERNAL_STORAGE) for direct folder browsing, fast indexing, and .lrc lyrics. Its only network use is checking GitHub Releases for app updates.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )

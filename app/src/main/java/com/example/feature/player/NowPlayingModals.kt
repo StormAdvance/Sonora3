@@ -76,6 +76,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -83,6 +84,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.layout.ContentScale
 import coil3.compose.AsyncImage
 import com.example.core.audio.playback.PlaybackUiState
@@ -102,7 +105,9 @@ import com.example.core.library.data.db.TagEntity
 import com.example.core.library.data.db.TrackPlayStatsSummary
 import com.example.core.library.tags.TagLibHelper
 import com.example.core.library.tags.TagLibSongDetails
+import com.example.core.ui.ArtworkDiskCache
 import com.example.core.ui.LocalArtworkCacheMap
+import com.example.core.ui.SonoraArtwork
 import com.example.core.ui.formatDuration
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -562,107 +567,6 @@ fun OrganizeTrackSheet(
                 }
             }
 
-            // A-B Loop & Sleep timer quick bar
-            Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)) {
-                Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.Loop, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
-                        Text("A-B Loop", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
-                        Spacer(modifier = Modifier.weight(1f))
-                        val aLabel = playback.loopStartMs?.let(::formatDuration) ?: "--:--"
-                        val bLabel = playback.loopEndMs?.let(::formatDuration) ?: "--:--"
-                        Text("$aLabel → $bLabel", style = MaterialTheme.typography.labelMedium.copy(fontFamily = SonoraMonoFont))
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        FilledTonalButton(onClick = onSetLoopA, modifier = Modifier.weight(1f)) { Text("Set A") }
-                        FilledTonalButton(onClick = onSetLoopB, modifier = Modifier.weight(1f)) { Text("Set B") }
-                        TextButton(onClick = onClearLoop) { Text("Clear") }
-                    }
-                    if (playback.loopStartMs != null && playback.loopEndMs != null && playback.loopEndMs > playback.loopStartMs) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(
-                                    value = loopLabel,
-                                    onValueChange = { loopLabel = it },
-                                    placeholder = { Text("Loop label (e.g. Solo)") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                FilledTonalButton(onClick = {
-                                    onSaveAbLoop(
-                                        loopLabel.trim().ifBlank { "Practice loop" },
-                                        playback.loopStartMs,
-                                        playback.loopEndMs,
-                                        loopSpeed
-                                    )
-                                    loopLabel = ""
-                                }) { Text("Save") }
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    "Speed ${String.format(Locale.US, "%.2fx", loopSpeed)}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = SonoraMonoFont)
-                                )
-                                Slider(
-                                    value = loopSpeed,
-                                    onValueChange = { loopSpeed = (it * 20f).toInt() / 20f },
-                                    valueRange = 0.5f..1.5f,
-                                    modifier = Modifier.weight(1f).padding(start = 8.dp)
-                                )
-                            }
-                        }
-                    }
-                    if (savedAbLoops.isNotEmpty()) {
-                        savedAbLoops.forEach { lp ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onApplyAbLoop(lp) }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    "${lp.label} · ${formatDuration(lp.startMs)}→${formatDuration(lp.endMs)} · ${String.format(Locale.US, "%.2fx", lp.speed)}",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = SonoraMonoFont),
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                IconButton(onClick = { onDeleteAbLoop(lp.id) }) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete loop", modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        FilledTonalButton(
-                            onClick = { onDismiss(); onOpenSleepTimer() },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Sleep timer")
-                        }
-                        FilledTonalButton(
-                            onClick = { quoteText = lyricSnippet?.takeIf { it.isNotBlank() } ?: notes.firstOrNull()?.body.orEmpty(); showQuoteDialog = true },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.FormatQuote, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Quote card")
-                        }
-                    }
-                    FilledTonalButton(
-                        onClick = { onDismiss(); onOpenBackup() },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Copy JSON Backup")
-                    }
-                }
-            }
-
             // Smart Resume for long tracks (>10 min)
             if (HomeDiscoveryHelpers.shouldOfferLongTrackResume(playback.durationMs, lastPositionMs)) {
                 Surface(
@@ -685,30 +589,12 @@ fun OrganizeTrackSheet(
                 }
             }
 
-            // Custom song start/end trim points
-            Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-                Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.ContentCut, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                        Text("Trim start / end", style = MaterialTheme.typography.titleSmall)
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            "${if (trimStartMs > 0L) formatDuration(trimStartMs) else "0:00"} → ${if (trimEndMs > 0L) formatDuration(trimEndMs) else formatDuration(playback.durationMs)}",
-                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = SonoraMonoFont)
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        FilledTonalButton(
-                            onClick = { onSetTrimPoints(playback.positionMs, trimEndMs) },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("Start here") }
-                        FilledTonalButton(
-                            onClick = { onSetTrimPoints(trimStartMs, playback.positionMs) },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("End here") }
-                        TextButton(onClick = { onSetTrimPoints(0L, 0L) }) { Text("Reset") }
-                    }
-                }
+            // Copy JSON Backup quick button
+            FilledTonalButton(
+                onClick = { onDismiss(); onOpenBackup() },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Copy JSON Backup")
             }
 
             // Timestamped Bookmarks (jump on tap)
@@ -968,8 +854,9 @@ fun OrganizeTrackSheet(
 }
 
 /**
- * Song Info Sheet backed directly by TagLib (`io.github.kyant0:taglib`).
- * Tapping Artist, Album, Year, Genre, Mood, or Composer jumps straight to its library page.
+ * Clean Song Info sheet showing a compact header, a single Audio card
+ * (codec/format chip + 2-column grid of populated technical fields),
+ * and a single-line file path with copy-on-tap.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -984,16 +871,66 @@ fun SongInfoTagLibSheet(
     onOpenGenre: (String) -> Unit,
     onOpenComposer: (String) -> Unit,
     onOpenMood: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    bitDepth: Int? = null
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var details by remember(item.contentUri) { mutableStateOf<TagLibSongDetails?>(null) }
+    var isLoading by remember(item.contentUri) { mutableStateOf(true) }
 
     LaunchedEffect(item.contentUri) {
-        kotlinx.coroutines.delay(140L)
-        details = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        isLoading = true
+        val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             TagLibHelper.readDetails(context, item.contentUri, item.formatExtension)
+        }
+        details = loaded
+        isLoading = false
+    }
+
+    val d = details
+    val formatLabel = remember(d?.mimeType, item.formatExtension) {
+        val ext = item.formatExtension.trim().uppercase()
+        when {
+            ext.isNotBlank() -> ext
+            !d?.mimeType.isNullOrBlank() -> d?.mimeType!!.substringAfter('/').uppercase()
+            else -> ""
+        }
+    }
+
+    val gridEntries = remember(d, item, bitDepth) {
+        buildList {
+            val sr = d?.sampleRateHz ?: item.sampleRateHz
+            if (sr != null && sr > 0) {
+                val srStr = if (sr % 1000 == 0) "${sr / 1000} kHz"
+                else String.format(Locale.US, "%.1f kHz", sr / 1000f)
+                add("Sample rate" to srStr)
+            }
+            if (bitDepth != null && bitDepth > 0) {
+                add("Bit depth" to "$bitDepth-bit")
+            }
+            val br = d?.bitrateKbps ?: item.bitrateKbps
+            if (br != null && br > 0) {
+                add("Bitrate" to "$br kbps")
+            }
+            val ch = d?.channels
+            if (ch != null && ch > 0) {
+                val chLabel = when (ch) {
+                    1 -> "Mono"
+                    2 -> "Stereo"
+                    else -> "$ch ch"
+                }
+                add("Channels" to chLabel)
+            }
+            val durMs = d?.durationSec?.takeIf { it > 0 }?.let { it * 1000L } ?: item.durationMs
+            if (durMs > 0L) {
+                add("Duration" to formatDuration(durMs))
+            }
+            val sizeBytes = d?.fileSizeBytes ?: item.sizeBytes.takeIf { it > 0L }
+            if (sizeBytes != null && sizeBytes > 0L) {
+                add("File size" to String.format(Locale.US, "%.2f MB", sizeBytes / (1024f * 1024f)))
+            }
         }
     }
 
@@ -1005,112 +942,184 @@ fun SongInfoTagLibSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text(
-                text = "Song info (TagLib)",
+                text = "Song info",
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
 
-            // Quick tappable taxonomy chips
+            // Compact header: artwork + title + artist · album
             Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                SonoraArtwork(
+                    songId = item.trackId,
+                    contentUri = item.contentUri,
+                    albumId = item.albumId,
+                    filePath = item.filePath,
+                    lastModifiedMs = item.lastModifiedMs,
+                    contentDescription = item.title,
+                    maxDecodePx = ArtworkDiskCache.THUMB_MAX_PX,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = item.title.ifBlank { "Untitled" },
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val subtitle = listOfNotNull(
+                        item.artist.takeIf { it.isNotBlank() },
+                        item.album.takeIf { it.isNotBlank() }
+                    ).joinToString(" · ")
+                    if (subtitle.isNotBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Single Audio card with fixed min-height to prevent sheet height jumps while reading TagLib
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .heightIn(min = 148.dp)
             ) {
-                if (item.artist.isNotBlank()) {
-                    FilterChip(selected = true, onClick = { onDismiss(); onOpenArtist(item.artist) }, label = { Text("Artist: ${item.artist}") })
-                }
-                if (item.album.isNotBlank()) {
-                    FilterChip(selected = true, onClick = { onDismiss(); onOpenAlbum(item.album) }, label = { Text("Album: ${item.album}") })
-                }
-                item.year?.takeIf { it > 0 }?.let { y ->
-                    FilterChip(selected = true, onClick = { onDismiss(); onOpenYear(y) }, label = { Text("Year: $y") })
-                }
-                if (genre.isNotBlank()) {
-                    FilterChip(selected = true, onClick = { onDismiss(); onOpenGenre(genre) }, label = { Text("Genre: $genre") })
-                }
-                if (composer.isNotBlank()) {
-                    FilterChip(selected = true, onClick = { onDismiss(); onOpenComposer(composer) }, label = { Text("Composer: $composer") })
-                }
-                assignedMoodNames.forEach { mood ->
-                    FilterChip(selected = true, onClick = { onDismiss(); onOpenMood(mood) }, label = { Text("Mood: $mood") })
-                }
-            }
-
-            // Technical Audio Properties from TagLib
-            val d = details
-            Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)) {
-                Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Audio properties", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                    InfoRow("Format", d?.mimeType ?: item.formatExtension.uppercase().ifBlank { "Audio" })
-                    InfoRow("Bitrate", "${d?.bitrateKbps ?: item.bitrateKbps ?: 0} kbps")
-                    InfoRow("Sample rate", "${d?.sampleRateHz ?: item.sampleRateHz ?: 0} Hz")
-                    InfoRow("Channels", "${d?.channels ?: 2}")
-                    InfoRow("Duration", d?.durationSec?.let { formatDuration(it * 1000L) } ?: formatDuration(item.durationMs))
-                    d?.fileSizeBytes?.let { bytes ->
-                        InfoRow("File size", String.format(Locale.US, "%.2f MB", bytes / (1024f * 1024f)))
-                    }
-                    InfoRow("Embedded cover", if (d?.hasEmbeddedCover == true) "Yes" else "No")
-                    if (item.filePath.isNotBlank()) {
-                        InfoRow("Path", item.filePath)
-                    }
-                }
-            }
-
-            // Complete raw TagLib metadata map
-            Text("Embedded tags", style = MaterialTheme.typography.titleSmall)
-            if (d == null) {
-                Text("Reading file tags via TagLib...", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else if (d.tags.isEmpty()) {
-                Text(d.errorMessage ?: "No embedded tags reported by TagLib.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else {
-                d.tags.forEachIndexed { idx, (k, v) ->
-                    Surface(
-                        shape = segmentedCardShape(idx, d.tags.size, 18.dp, 6.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(
+                        Text(
+                            text = "Audio",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (formatLabel.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = formatLabel,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = SonoraMonoFont,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (isLoading && gridEntries.isEmpty()) {
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    when (k.lowercase()) {
-                                        "artist", "albumartist", "album artist" -> { onDismiss(); onOpenArtist(v) }
-                                        "album" -> { onDismiss(); onOpenAlbum(v) }
-                                        "genre" -> { onDismiss(); onOpenGenre(v) }
-                                        "composer" -> { onDismiss(); onOpenComposer(v) }
-                                        "date", "year" -> v.take(4).toIntOrNull()?.let { onDismiss(); onOpenYear(it) }
+                                .height(84.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Text(
+                                text = "Reading audio details...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else if (gridEntries.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            gridEntries.chunked(2).forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    pair.forEach { (label, value) ->
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = value,
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontFamily = SonoraMonoFont,
+                                                    fontWeight = FontWeight.Medium
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    if (pair.size == 1) {
+                                        Spacer(modifier = Modifier.weight(1f))
                                     }
                                 }
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
-                        ) {
-                            Text(k, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                            Text(v, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                            }
                         }
                     }
                 }
             }
-        }
-    }
-}
 
-@Composable
-private fun InfoRow(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f))
-        Spacer(modifier = Modifier.width(12.dp))
-        Text(
-            value,
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = SonoraMonoFont, fontWeight = FontWeight.Medium),
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
+            // Single-line file path below the card with copy-on-tap
+            if (item.filePath.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f),
+                    onClick = {
+                        clipboard.setText(AnnotatedString(item.filePath))
+                        android.widget.Toast.makeText(context, "Path copied", android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = item.filePath,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = SonoraMonoFont),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.MiddleEllipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "Copy file path",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
     }
 }

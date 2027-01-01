@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Favorite
@@ -90,7 +91,7 @@ import com.example.core.library.sorting.subtitleLine
 import com.example.core.ui.AddToPlaylistSheet
 import com.example.core.ui.ConfirmRemoveSongsDialog
 import com.example.core.ui.InlineListSearchBar
-import com.example.core.ui.ListResumeChip
+import com.example.core.ui.MostPlayedCountBadge
 import com.example.core.ui.SonoraAddSongsPickerSheet
 import com.example.core.ui.SonoraBatchRateDialog
 import com.example.core.ui.SonoraEmptyState
@@ -104,6 +105,7 @@ import com.example.core.ui.pickWeightedSurpriseIndex
 import com.example.core.ui.rememberFabVisibleOnScroll
 import com.example.core.ui.rememberMediaStoreDeleteRequester
 import com.example.core.ui.shareTracks
+import com.example.core.ui.sonoraListEdgeFade
 import com.example.ui.SonoraViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -389,6 +391,38 @@ fun PlaylistDetailScreen(
                     currentOption = sortOption,
                     onSelectOption = { onSetSort(listKey, it) }
                 )
+                val playlistCanvasActions = com.example.core.ui.LocalSonoraCanvasActions.current
+                IconButton(
+                    onClick = {
+                        val firstTrack = displayTracks.firstOrNull()
+                        val (itemType, stableRef) = when (target) {
+                            is PlaylistDetailTarget.User -> {
+                                val t = if (isSmart) com.example.core.library.data.db.CanvasItemType.SMART_PLAYLIST
+                                else com.example.core.library.data.db.CanvasItemType.PLAYLIST
+                                t to "pl:${target.playlistId}"
+                            }
+                            else -> com.example.core.library.data.db.CanvasItemType.SMART_PLAYLIST to "smart:$title"
+                        }
+                        playlistCanvasActions.addItem(
+                            com.example.core.ui.CanvasAddRequest(
+                                type = itemType,
+                                stableRef = stableRef,
+                                title = title,
+                                subtitle = "${shownTracks.size} songs",
+                                artUri = customCoverPath ?: firstTrack?.contentUri,
+                                artFilePath = firstTrack?.filePath,
+                                artAlbumId = firstTrack?.albumId
+                            )
+                        )
+                    },
+                    modifier = Modifier.testTag("playlist_detail_add_canvas")
+                ) {
+                    Icon(
+                        imageVector = androidx.compose.material.icons.Icons.Rounded.DashboardCustomize,
+                        contentDescription = "Add to Freestyle Canvas",
+                        tint = cs.onSurfaceVariant
+                    )
+                }
                 if (isUser) {
                     Spacer(modifier = Modifier.width(4.dp))
                     IconButton(
@@ -403,7 +437,13 @@ fun PlaylistDetailScreen(
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = lazyListState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .sonoraListEdgeFade(
+                        listState = lazyListState,
+                        topFadeHeight = 28.dp,
+                        bottomFadeHeight = (bottomPadding * 0.6f).coerceIn(56.dp, 120.dp)
+                    ),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottomPadding),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -541,20 +581,6 @@ fun PlaylistDetailScreen(
                             }
                         }
 
-                        listMemory?.let { mem ->
-                            val memTrack = trackByFp[mem.songFingerprint]
-                            if (memTrack != null && shownTracks.any { it.fingerprint == mem.songFingerprint }) {
-                                ListResumeChip(
-                                    memory = mem,
-                                    trackTitle = memTrack.title,
-                                    onResume = {
-                                        val idx = shownTracks.indexOfFirst { it.fingerprint == mem.songFingerprint }
-                                        if (idx >= 0) playWithCtx(shownTracks, idx, mem.positionMs)
-                                    }
-                                )
-                            }
-                        }
-
                         if (inlineSearchOpen) {
                             InlineListSearchBar(
                                 query = inlineSearchQuery,
@@ -587,18 +613,21 @@ fun PlaylistDetailScreen(
                         contentType = { _, _ -> "playlist_track_row" }
                     ) { idx, track ->
                         val itemKey = "${listKey}_${track.id}_${track.fingerprint.take(10)}"
+                        val isMostPlayed = target is PlaylistDetailTarget.System && target.id == "most_played"
+                        val playCount = if (isMostPlayed) personalStatesByFp[track.fingerprint]?.playCount ?: 0 else 0
                         if (canReorder) {
                             ReorderableItem(reorderState, key = itemKey) { isDragging ->
-                                Surface(
-                                    shape = segmentedCardShape(idx, shownTracks.size, outerCorner = 22.dp, innerCorner = 8.dp),
-                                    color = if (isDragging) cs.primaryContainer else cs.surfaceContainerLow,
+                                SonoraTrackRow(
+                                    track = track,
+                                    index = idx,
+                                    count = shownTracks.size,
+                                    isPlaying = isDragging || track.id == currentTrackId,
+                                    isFavorite = track.fingerprint in favoriteFps,
+                                    suppressPlayCountBadge = isMostPlayed,
+                                    enableSwipe = false,
+                                    outsideTrailingSlot = if (isMostPlayed) ({ MostPlayedCountBadge(playCount) }) else null,
                                     onClick = { playWithCtx(shownTracks, idx, 0L) },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
+                                    leadingSlot = {
                                         IconButton(
                                             onClick = {},
                                             modifier = Modifier.draggableHandle(
@@ -623,23 +652,8 @@ fun PlaylistDetailScreen(
                                                 tint = if (isDragging) cs.onPrimaryContainer else playlistSubtitleInk
                                             )
                                         }
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                track.title,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = if (isDragging) cs.onPrimaryContainer else playlistTitleInk,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                track.subtitleLine,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = if (isDragging) cs.onPrimaryContainer.copy(alpha = 0.8f) else playlistSubtitleInk,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
+                                    },
+                                    trailingSlot = {
                                         Text(
                                             formatDuration(track.durationMs),
                                             style = MaterialTheme.typography.labelMedium,
@@ -647,7 +661,7 @@ fun PlaylistDetailScreen(
                                             modifier = Modifier.padding(end = 10.dp)
                                         )
                                     }
-                                }
+                                )
                             }
                         } else {
                             val isSel = track.id in selectedIds
@@ -663,6 +677,9 @@ fun PlaylistDetailScreen(
                                 isFavorite = track.fingerprint in favoriteFps,
                                 isSelectionMode = isSelectionMode,
                                 isSelected = isSel,
+                                suppressPlayCountBadge = isMostPlayed,
+                                swipeContextList = displayTracks,
+                                outsideTrailingSlot = if (isMostPlayed) ({ MostPlayedCountBadge(playCount) }) else null,
                                 onClick = {
                                     if (isSelectionMode) {
                                         selectedIds = if (isSel) selectedIds - track.id else selectedIds + track.id

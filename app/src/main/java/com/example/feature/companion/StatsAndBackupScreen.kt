@@ -84,15 +84,12 @@ fun StatsAndBackupScreen(
     onPreviewBackup: (String) -> BackupPreview?,
     onRestoreBackup: (String, (Boolean) -> Unit) -> Unit,
     onBack: () -> Unit,
+    onOpenBackupCenter: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var activeTab by remember { mutableIntStateOf(0) } // 0 = Stats, 1 = Backup
     var statusMsg by remember { mutableStateOf<String?>(null) }
-    var pendingRestoreJson by remember { mutableStateOf<String?>(null) }
-    var pendingPreview by remember { mutableStateOf<BackupPreview?>(null) }
     var pendingExportFormat by remember { mutableStateOf("csv") }
     var selectedPeriod by remember { mutableStateOf(StatsPeriod.ALL_TIME) }
     val activeStats = remember(playEvents, stats, selectedPeriod) {
@@ -112,40 +109,12 @@ fun StatsAndBackupScreen(
         }
     }
 
-    val exportBackupLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
-    ) { uri: Uri? ->
-        if (uri != null) {
-            scope.launch {
-                val json = onBuildBackupJson(themeConfig)
-                runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) } }
-                    .onSuccess { statusMsg = "Backup saved to device" }
-                    .onFailure { statusMsg = "Backup failed" }
-            }
-        }
-    }
-
-    val importBackupLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty() }
-                .onSuccess { raw ->
-                    val prev = onPreviewBackup(raw)
-                    if (prev != null) {
-                        pendingRestoreJson = raw
-                        pendingPreview = prev
-                    } else statusMsg = "Invalid sonata backup file"
-                }
-        }
-    }
-
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                title = { Text("Stats & Backup") },
+                title = { Text("Listening Stats") },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("stats_back_button")) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
@@ -155,14 +124,10 @@ fun StatsAndBackupScreen(
         }
     ) { innerPadding ->
         Column(Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(activeTab == 0, { activeTab = 0 }, label = { Text("Listening Stats") })
-                FilterChip(activeTab == 1, { activeTab = 1 }, label = { Text("Backup & Restore") })
-            }
             statusMsg?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 6.dp)) }
             Spacer(Modifier.height(8.dp))
 
-            if (activeTab == 0) {
+            run {
                 LazyColumn(contentPadding = PaddingValues(bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     item {
                         Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
@@ -298,54 +263,26 @@ fun StatsAndBackupScreen(
                             Text("Clear History", color = MaterialTheme.colorScheme.error)
                         }
                     }
-                }
-            } else {
-                LazyColumn(contentPadding = PaddingValues(bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     item {
-                        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
+                        Surface(
+                            shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Portable Single-File Backup", style = MaterialTheme.typography.titleMedium)
+                                Text("Backup & Restore", style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    "Includes ratings, favorites, play counts, custom tags, timestamped notes, playlists, EQ presets, offline lyrics, stats, and theme settings—matched by audio fingerprint so data survives renamed files or new phones.",
+                                    "Manage full ZIP backups, categories, scheduling, and restore in the unified Backup & Data center.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Button(onClick = { exportBackupLauncher.launch("sonora_backup.json") }, modifier = Modifier.fillMaxWidth()) {
-                                    Icon(Icons.Rounded.Backup, null)
+                                Button(
+                                    onClick = onOpenBackupCenter,
+                                    modifier = Modifier.fillMaxWidth().testTag("stats_open_backup_center_btn")
+                                ) {
+                                    Icon(Icons.Rounded.Backup, contentDescription = null)
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Export Backup JSON")
-                                }
-                                OutlinedButton(onClick = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
-                                    Icon(Icons.Rounded.Restore, null)
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Select Backup to Preview & Restore")
-                                }
-                            }
-                        }
-                    }
-                    pendingPreview?.let { prev ->
-                        item {
-                            Surface(color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f), shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("Backup Preview (v${prev.schemaVersion})", style = MaterialTheme.typography.titleSmall)
-                                    Text("Personal states: ${prev.ratingsCount} · Tags: ${prev.tagsCount} · Notes: ${prev.notesCount}", style = MaterialTheme.typography.bodySmall)
-                                    Text("Playlists: ${prev.playlistsCount} · EQ Presets: ${prev.eqPresetsCount} · Lyrics: ${prev.lyricsCount}", style = MaterialTheme.typography.bodySmall)
-                                    Text("Play events: ${prev.playEventsCount} · Theme included: ${if (prev.hasTheme) "Yes" else "No"}", style = MaterialTheme.typography.bodySmall)
-                                    if (prev.abLoopsCount > 0 || prev.customOrdersCount > 0 || prev.listMemoriesCount > 0) {
-                                        Text("A-B loops: ${prev.abLoopsCount} · Custom orders: ${prev.customOrdersCount} · List memories: ${prev.listMemoriesCount}", style = MaterialTheme.typography.bodySmall)
-                                    }
-                                    HorizontalDivider()
-                                    Button(
-                                        onClick = {
-                                            pendingRestoreJson?.let { raw ->
-                                                onRestoreBackup(raw) { ok ->
-                                                    statusMsg = if (ok) "Backup restored successfully!" else "Restore failed"
-                                                    pendingPreview = null; pendingRestoreJson = null
-                                                }
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) { Text("Confirm Restore") }
+                                    Text("Open Backup & Restore Center")
                                 }
                             }
                         }

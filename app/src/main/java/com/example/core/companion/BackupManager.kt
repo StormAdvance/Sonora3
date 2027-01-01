@@ -52,7 +52,9 @@ data class BackupAppSettings(
     val initialImportCutoffSec: Long = 0L,
     val mixReshuffleSeed: Int = 0,
     val mixReshuffleEpochDay: Long = 0L,
-    val hiddenTrackFingerprints: Set<String> = emptySet()
+    val hiddenTrackFingerprints: Set<String> = emptySet(),
+    val scanFilterConfigJson: String = "",
+    val swipeActionsConfigJson: String = ""
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("refreshOnStartup", refreshOnStartup)
@@ -68,6 +70,8 @@ data class BackupAppSettings(
         put("mixReshuffleSeed", mixReshuffleSeed)
         put("mixReshuffleEpochDay", mixReshuffleEpochDay)
         put("hiddenTrackFingerprints", JSONArray(hiddenTrackFingerprints.toList()))
+        if (scanFilterConfigJson.isNotBlank()) put("scanFilterConfigJson", scanFilterConfigJson)
+        if (swipeActionsConfigJson.isNotBlank()) put("swipeActionsConfigJson", swipeActionsConfigJson)
     }
 
     companion object {
@@ -94,7 +98,9 @@ data class BackupAppSettings(
                 initialImportCutoffSec = o.optLong("initialImportCutoffSec", 0L),
                 mixReshuffleSeed = o.optInt("mixReshuffleSeed", 0),
                 mixReshuffleEpochDay = o.optLong("mixReshuffleEpochDay", 0L),
-                hiddenTrackFingerprints = hiddenSet
+                hiddenTrackFingerprints = hiddenSet,
+                scanFilterConfigJson = o.optString("scanFilterConfigJson", ""),
+                swipeActionsConfigJson = o.optString("swipeActionsConfigJson", "")
             )
         }
     }
@@ -305,7 +311,7 @@ object BackupManager {
     fun preview(rawJson: String): BackupPreview? = runCatching {
         val o = JSONObject(rawJson)
         val appId = o.optString("app")
-        if (appId != "sonata" && appId != "Sonora") return null
+        if (appId != "sonata" && appId != "Sonata" && appId != "Sonora") return null
         BackupPreview(
             schemaVersion = o.optInt("schemaVersion", 1),
             createdAtMs = o.optLong("createdAtMs", 0L),

@@ -3,11 +3,13 @@ package com.example.core.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,11 +18,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -47,7 +52,9 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,12 +63,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
-import com.example.core.designsystem.GlassSurface
 import com.example.core.designsystem.SonoraTheme
 import com.example.core.designsystem.segmentedCardShape
 import com.example.core.library.sorting.ListSortOption
@@ -92,8 +101,11 @@ private fun SortField.icon(): ImageVector = when (this) {
 }
 
 /**
- * Universal Sort Pill button + Glass panel with ZERO muddy grey shadows/halos,
- * exact shape clipping, and crisp 1dp light edge highlight.
+ * Universal Sort Pill button + scrollable, dp-anchored animated popup:
+ * - Pinned Order (Ascending/Descending) toggle stays visible while scrolling options.
+ * - Window-aware max height so long option sets (like Songs) never clip off screen.
+ * - Smooth spring scale + fade enter AND exit (popup stays mounted until exit finishes).
+ * - Subtle row stagger respecting `reduceMotion`.
  */
 @Composable
 fun SonoraSortPill(
@@ -103,6 +115,14 @@ fun SonoraSortPill(
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var pillHeightPx by remember { mutableIntStateOf(0) }
+    val popupState = remember { MutableTransitionState(false) }
+    LaunchedEffect(expanded) {
+        popupState.targetState = expanded
+    }
+
+    val density = LocalDensity.current
+    val view = LocalView.current
     val motion = SonoraTheme.tokens.motion
     val arrowRotation by animateFloatAsState(
         targetValue = if (currentOption.ascending) 0f else 180f,
@@ -111,12 +131,21 @@ fun SonoraSortPill(
     )
     val availableFields = remember(listKey) { SortListKeys.availableFieldsFor(listKey) }
 
+    val windowHeightDp = remember(view.height, density) {
+        if (view.height > 0) with(density) { view.height.toDp() } else 640.dp
+    }
+    val maxListHeightDp = (windowHeightDp * 0.58f).coerceIn(280.dp, 420.dp)
+    val anchorGapPx = with(density) { 8.dp.roundToPx() }
+    val popupOffsetY = (if (pillHeightPx > 0) pillHeightPx else with(density) { 44.dp.roundToPx() }) + anchorGapPx
+
     Box(modifier = modifier) {
         Surface(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.secondaryContainer,
             onClick = { expanded = !expanded },
-            modifier = Modifier.testTag("sort_pill_$listKey")
+            modifier = Modifier
+                .onGloballyPositioned { pillHeightPx = it.size.height }
+                .testTag("sort_pill_$listKey")
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -140,43 +169,47 @@ fun SonoraSortPill(
             }
         }
 
-        if (expanded) {
+        if (popupState.currentState || popupState.targetState) {
             Popup(
                 alignment = Alignment.TopEnd,
-                offset = IntOffset(0, 128),
+                offset = IntOffset(0, popupOffsetY),
                 onDismissRequest = { expanded = false },
                 properties = PopupProperties(focusable = true)
             ) {
                 val cs = MaterialTheme.colorScheme
-                val popupState = remember { MutableTransitionState(false).apply { targetState = true } }
+                val enterFade = if (motion.reduceMotion) snap<Float>() else tween<Float>(150)
+                val exitFade = if (motion.reduceMotion) snap<Float>() else tween<Float>(130)
                 AnimatedVisibility(
                     visibleState = popupState,
-                    enter = fadeIn(animationSpec = tween(140)) + scaleIn(
-                        initialScale = 0.88f,
+                    enter = fadeIn(animationSpec = enterFade) + scaleIn(
+                        initialScale = if (motion.reduceMotion) 1f else 0.90f,
                         transformOrigin = TransformOrigin(0.92f, 0f),
                         animationSpec = motion.snappySpring()
                     ),
-                    exit = fadeOut(animationSpec = tween(110)) + scaleOut(
-                        targetScale = 0.92f,
+                    exit = fadeOut(animationSpec = exitFade) + scaleOut(
+                        targetScale = if (motion.reduceMotion) 1f else 0.92f,
                         transformOrigin = TransformOrigin(0.92f, 0f),
-                        animationSpec = tween(110)
+                        animationSpec = exitFade
                     )
                 ) {
                     Surface(
                         shape = RoundedCornerShape(28.dp),
                         color = cs.surfaceContainerHigh,
-                        border = androidx.compose.foundation.BorderStroke(
+                        border = BorderStroke(
                             1.dp,
                             cs.outlineVariant.copy(alpha = 0.45f)
                         ),
                         shadowElevation = 0.dp,
                         tonalElevation = 0.dp,
-                        modifier = Modifier.width(268.dp)
+                        modifier = Modifier
+                            .width(276.dp)
+                            .testTag("sort_popup_surface")
                     ) {
                         Column(
                             modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            // Pinned Order toggle (never scrolls away)
                             val dirArrowRot by animateFloatAsState(
                                 targetValue = if (currentOption.ascending) 0f else 180f,
                                 animationSpec = motion.expressiveSpring(),
@@ -193,7 +226,7 @@ fun SonoraSortPill(
                                     .testTag("sort_direction_toggle")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
@@ -212,7 +245,7 @@ fun SonoraSortPill(
                                     Surface(
                                         shape = CircleShape,
                                         color = cs.primary,
-                                        modifier = Modifier.size(40.dp)
+                                        modifier = Modifier.size(38.dp)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
@@ -220,7 +253,7 @@ fun SonoraSortPill(
                                                 contentDescription = null,
                                                 tint = cs.onPrimary,
                                                 modifier = Modifier
-                                                    .size(22.dp)
+                                                    .size(20.dp)
                                                     .graphicsLayer { rotationZ = dirArrowRot }
                                             )
                                         }
@@ -228,52 +261,81 @@ fun SonoraSortPill(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(6.dp))
-
-                            availableFields.forEachIndexed { idx, field ->
-                                val selected = field == currentOption.field
-                                Surface(
-                                    shape = segmentedCardShape(idx, availableFields.size, outerCorner = 20.dp, innerCorner = 8.dp),
-                                    color = if (selected) cs.secondaryContainer
-                                    else cs.surfaceContainer,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            onSelectOption(currentOption.copy(field = field))
-                                            expanded = false
-                                        }
-                                        .testTag("sort_field_${field.id}")
-                                ) {
-                                    Row(
+                            // Scrollable options list with window-aware max height + edge fade
+                            val optionsScroll = rememberScrollState()
+                            val canScrollUp = optionsScroll.canScrollBackward
+                            val canScrollDown = optionsScroll.canScrollForward
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = maxListHeightDp)
+                                    .sonoraEdgeFade(
+                                        topFadeHeight = 16.dp,
+                                        bottomFadeHeight = 20.dp,
+                                        showTopFade = { canScrollUp },
+                                        showBottomFade = { canScrollDown }
+                                    )
+                                    .verticalScroll(optionsScroll),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                availableFields.forEachIndexed { idx, field ->
+                                    val selected = field == currentOption.field
+                                    val rowReveal by animateFloatAsState(
+                                        targetValue = if (popupState.targetState) 1f else 0f,
+                                        animationSpec = if (motion.reduceMotion) snap() else tween(
+                                            durationMillis = 160,
+                                            delayMillis = (idx.coerceAtMost(8) * 18)
+                                        ),
+                                        label = "sort_row_reveal_$idx"
+                                    )
+                                    Surface(
+                                        shape = segmentedCardShape(idx, availableFields.size, outerCorner = 20.dp, innerCorner = 8.dp),
+                                        color = if (selected) cs.secondaryContainer
+                                        else cs.surfaceContainer,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = field.icon(),
-                                            contentDescription = null,
-                                            tint = if (selected) cs.onSecondaryContainer
-                                            else cs.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Text(
-                                            text = field.label,
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = if (selected) cs.onSecondaryContainer
-                                            else cs.onSurface,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        RadioButton(
-                                            selected = selected,
-                                            onClick = {
+                                            .graphicsLayer {
+                                                alpha = rowReveal
+                                                translationY = (1f - rowReveal) * 10f
+                                            }
+                                            .clickable {
                                                 onSelectOption(currentOption.copy(field = field))
                                                 expanded = false
                                             }
-                                        )
+                                            .testTag("sort_field_${field.id}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = field.icon(),
+                                                contentDescription = null,
+                                                tint = if (selected) cs.onSecondaryContainer
+                                                else cs.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Text(
+                                                text = field.label,
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = if (selected) cs.onSecondaryContainer
+                                                else cs.onSurface,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            RadioButton(
+                                                selected = selected,
+                                                onClick = {
+                                                    onSelectOption(currentOption.copy(field = field))
+                                                    expanded = false
+                                                }
+                                            )
+                                        }
                                     }
                                 }
+                                Spacer(modifier = Modifier.height(2.dp))
                             }
                         }
                     }

@@ -95,16 +95,20 @@ import com.example.core.library.data.db.TrackPlayStatsSummary
 import com.example.core.library.data.prefs.NavTab
 import com.example.core.library.sorting.SortListKeys
 import com.example.core.ui.AddToPlaylistSheet
+import com.example.core.ui.CanvasAddRequest
 import com.example.core.ui.EditTabsSheet
+import com.example.core.ui.LocalSonoraCanvasActions
 import com.example.core.ui.LocalSonoraSelectionHostState
 import com.example.core.ui.LocalSonoraSelectionOverlaySlot
 import com.example.core.ui.MultiValuePickRequest
 import com.example.core.ui.MultiValuePickerDialog
+import com.example.core.ui.SonoraCanvasActions
 import com.example.core.ui.SonoraFloatingBottomBar
 import com.example.core.ui.SonoraSelectionBarOverlayHost
 import com.example.core.ui.SonoraSelectionHostState
 import com.example.core.ui.icon
 import com.example.core.ui.openMultiValueOrDirect
+import com.example.feature.canvas.FreestyleCanvasScreen
 import com.example.feature.companion.LyricsScreen
 import com.example.feature.home.HomeScreen
 import com.example.feature.library.EntityDetailScreen
@@ -149,12 +153,18 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.core.library.data.prefs.MusicSourceMode
+import com.example.core.library.data.prefs.SwipeAction
+import com.example.core.library.scanner.LibraryScanCoordinator
+import com.example.core.library.sorting.displayArtist
 import com.example.core.ui.LocalSonoraLibraryRefresh
 import com.example.core.ui.LocalSonoraSongActions
+import com.example.core.ui.LocalSonoraSwipeDispatcher
 import com.example.core.ui.SongActionRequest
 import com.example.core.ui.SongActionsController
 import com.example.core.ui.SongActionsSheet
 import com.example.core.ui.SonoraLibraryRefreshController
+import com.example.core.ui.SonoraSwipeDispatcher
+import com.example.core.ui.shareTracks
 
 enum class AppSubScreen {
     NONE,
@@ -253,7 +263,7 @@ class MainActivity : ComponentActivity() {
                                 SonoraCrashHandler.clearPendingCrashLog(applicationContext)
                                 pendingCrashLog = null
                             },
-                            title = { Text("sonata stopped unexpectedly") },
+                            title = { Text("Sonata stopped unexpectedly") },
                             text = {
                                 Column(
                                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -502,6 +512,42 @@ fun SonoraAppShell(
     val sky = rememberSky()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    var settingsInitialCategory by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        viewModel.ensureDefaultBackupFoldersIfNeeded()
+    }
+    val canvasBoards by viewModel.canvasBoards.collectAsStateWithLifecycle()
+    val activeCanvasBoardId by viewModel.activeCanvasBoardId.collectAsStateWithLifecycle()
+    val activeCanvasItems by viewModel.activeCanvasItems.collectAsStateWithLifecycle()
+    val canvasActions = remember(viewModel, scope) {
+        SonoraCanvasActions(
+            addItems = { requests ->
+                viewModel.addItemsToCanvas(requests) { count ->
+                    scope.launch {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        val msg = if (count == 1) "Added \"${requests.first().title}\" to Canvas" else "Added $count items to Canvas"
+                        val res = snackbarHostState.showSnackbar(
+                            message = msg,
+                            actionLabel = "View",
+                            duration = SnackbarDuration.Short
+                        )
+                        if (res == SnackbarResult.ActionPerformed) {
+                            playlistStack = emptyList()
+                            entityStack = emptyList()
+                            isSearchOpen = false
+                            activeTab = NavTab.CANVAS
+                        }
+                    }
+                }
+            },
+            openCanvas = {
+                playlistStack = emptyList()
+                entityStack = emptyList()
+                isSearchOpen = false
+                activeTab = NavTab.CANVAS
+            }
+        )
+    }
     var pendingPlaylistTracks by remember { mutableStateOf<List<TrackEntity>>(emptyList()) }
     var activeSongAction by remember { mutableStateOf<SongActionRequest?>(null) }
     val songActionsController = remember(allTracks, viewModel) {
@@ -584,7 +630,11 @@ fun SonoraAppShell(
         if (!didRunStartupRefresh && settings.onboardingCompleted && settings.refreshOnStartup) {
             didRunStartupRefresh = true
             withFrameNanos { }
-            viewModel.refreshLibrary(userInitiated = false, quietIfUnchanged = true)
+            viewModel.refreshLibrary(
+                userInitiated = false,
+                quietIfUnchanged = true,
+                trigger = "startup"
+            )
         }
     }
 
@@ -597,10 +647,17 @@ fun SonoraAppShell(
         var debounceJob: Job? = null
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
+                if (LibraryScanCoordinator.shouldIgnoreObserverChange()) return
                 debounceJob?.cancel()
                 debounceJob = scope.launch {
                     delay(3_000L)
-                    viewModel.refreshLibrary(userInitiated = false, quietIfUnchanged = true)
+                    if (!LibraryScanCoordinator.shouldIgnoreObserverChange()) {
+                        viewModel.refreshLibrary(
+                            userInitiated = false,
+                            quietIfUnchanged = true,
+                            trigger = "mediastore_observer"
+                        )
+                    }
                 }
             }
         }
@@ -635,7 +692,11 @@ fun SonoraAppShell(
                     settings.refreshOnFileChange &&
                     settings.scanSettings.musicSourceMode == MusicSourceMode.SELECTED_FOLDERS
                 ) {
-                    viewModel.refreshLibrary(userInitiated = false, quietIfUnchanged = true)
+                    viewModel.refreshLibrary(
+                        userInitiated = false,
+                        quietIfUnchanged = true,
+                        trigger = "app_resume_selected_folders"
+                    )
                 }
             }
         }
@@ -755,7 +816,19 @@ fun SonoraAppShell(
             onSetGlowSize = viewModel::setGlowSize,
             onSetGlowBreathing = viewModel::setGlowBreathing,
             onSetGlowWarmNightLight = viewModel::setGlowWarmNightLight,
-            onUnhideAllTracks = viewModel::unhideAllTracks
+            onUnhideAllTracks = viewModel::unhideAllTracks,
+            onReindexLibrary = viewModel::reindexLibrary,
+            onSetScanFilterConfig = viewModel::setScanFilterConfig,
+            onUpdateSwipeActions = viewModel::updateSwipeActions,
+            initialCategoryId = settingsInitialCategory,
+            onSelectBackupFolderPath = viewModel::setBackupFolderPath,
+            onSetAutoBackupSchedule = viewModel::setAutoBackupSchedule,
+            onSetAutoBackupKeepCount = viewModel::setAutoBackupKeepCount,
+            onSetAutoBackupCategories = viewModel::setAutoBackupCategories,
+            onCreateZipBackupNow = viewModel::runManualBackupNow,
+            onPreviewBackupUri = viewModel::previewBackupUri,
+            onPreviewLatestBackup = viewModel::previewLatestBackupInFolder,
+            onConfirmRestoreBackupFile = viewModel::confirmRestoreBackupFile
         )
 
         AppSubScreen.SCANNER -> ScannerScreen(
@@ -843,7 +916,11 @@ fun SonoraAppShell(
             onBuildBackupJson = { cfg -> viewModel.hub.buildBackupJson(cfg) },
             onPreviewBackup = viewModel.hub::previewBackup,
             onRestoreBackup = viewModel.hub::restoreBackup,
-            onBack = { popSubScreen() }
+            onBack = { popSubScreen() },
+            onOpenBackupCenter = {
+                settingsInitialCategory = "backup_data"
+                pushSubScreen(AppSubScreen.SETTINGS)
+            }
         )
 
         AppSubScreen.ABOUT -> AboutScreen(onBack = { popSubScreen() })
@@ -869,6 +946,96 @@ fun SonoraAppShell(
                     onRefresh = { viewModel.refreshLibrary(userInitiated = true) }
                 ),
                 LocalSonoraSongActions provides songActionsController,
+                LocalSonoraCanvasActions provides canvasActions,
+                LocalSonoraSwipeDispatcher provides remember(
+                    settings.swipeActions,
+                    favoriteFps,
+                    allTracks,
+                    playlists
+                ) {
+                    SonoraSwipeDispatcher(
+                        config = settings.swipeActions,
+                        onExecute = { action, track, indexInList, contextList ->
+                            when (action) {
+                                SwipeAction.NONE -> Unit
+                                SwipeAction.PLAY_NEXT -> handlePlayNext(track)
+                                SwipeAction.ADD_TO_QUEUE -> handleAddToQueue(track)
+                                SwipeAction.PLAY_NOW -> {
+                                    val list = contextList?.takeIf { it.isNotEmpty() } ?: listOf(track)
+                                    val idx = list.indexOfFirst { it.id == track.id }.takeIf { it >= 0 } ?: indexInList.coerceIn(0, list.lastIndex)
+                                    viewModel.playFromList(list, idx)
+                                }
+                                SwipeAction.TOGGLE_FAVORITE -> {
+                                    val wasFav = track.fingerprint in favoriteFps
+                                    val newFav = !wasFav
+                                    viewModel.hub.setFavorite(track.fingerprint, newFav)
+                                    scope.launch {
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        val res = snackbarHostState.showSnackbar(
+                                            message = if (newFav) "Added to favorites" else "Removed from favorites",
+                                            actionLabel = "Undo",
+                                            duration = SnackbarDuration.Short
+                                        )
+                                        if (res == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                                            viewModel.hub.setFavorite(track.fingerprint, wasFav)
+                                        }
+                                    }
+                                }
+                                SwipeAction.ADD_TO_PLAYLIST -> pendingPlaylistTracks = listOf(track)
+                                SwipeAction.ADD_TO_CANVAS -> canvasActions.addItem(
+                                    CanvasAddRequest(
+                                        type = com.example.core.library.data.db.CanvasItemType.SONG,
+                                        stableRef = track.fingerprint,
+                                        title = track.title.ifBlank { track.displayName },
+                                        subtitle = track.artist.ifBlank { "Unknown artist" },
+                                        artUri = track.contentUri,
+                                        artFilePath = track.filePath,
+                                        artAlbumId = track.albumId
+                                    )
+                                )
+                                SwipeAction.EDIT_TAGS -> {
+                                    tagEditorSeedTracks = listOf(track)
+                                    pushSubScreen(AppSubScreen.TAG_EDITOR)
+                                }
+                                SwipeAction.NOTES_AND_MOOD,
+                                SwipeAction.RATE,
+                                SwipeAction.SHOW_DETAILS,
+                                SwipeAction.DELETE_FILE,
+                                SwipeAction.OPEN_OPTIONS -> {
+                                    activeSongAction = SongActionRequest(
+                                        track = track,
+                                        contextList = contextList ?: listOf(track),
+                                        indexInContext = indexInList
+                                    )
+                                }
+                                SwipeAction.GO_TO_ALBUM -> {
+                                    val albumName = track.album.ifBlank { return@SonoraSwipeDispatcher }
+                                    playlistStack = emptyList()
+                                    pushEntity(EntityPageTarget(EntityKind.ALBUM, albumName))
+                                }
+                                SwipeAction.GO_TO_ARTIST -> {
+                                    val artistName = track.displayArtist.ifBlank { return@SonoraSwipeDispatcher }
+                                    openArtistSmart(artistName)
+                                }
+                                SwipeAction.SHARE -> shareTracks(appContext, listOf(track))
+                                SwipeAction.HIDE_FROM_LIBRARY -> {
+                                    viewModel.hideTrack(track.fingerprint)
+                                    scope.launch {
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        val res = snackbarHostState.showSnackbar(
+                                            message = "Hidden \"${track.title}\"",
+                                            actionLabel = "Undo",
+                                            duration = SnackbarDuration.Short
+                                        )
+                                        if (res == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                                            viewModel.unhideTrack(track.fingerprint)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    )
+                },
                 com.example.core.ui.LocalSonoraNavRetapController provides navRetapController
             ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -880,6 +1047,9 @@ fun SonoraAppShell(
                         if (useRail) 24.dp else 108.dp
                     }
 
+                    val visibleTabOrder = remember(settings.tabOrder, settings.visibleTabs) {
+                        settings.visibleOrderedTabs()
+                    }
                     val mainContent: @Composable (Modifier) -> Unit = { mod ->
                         val backdropMod = mod
                             .layerBackdrop(layerBackdrop)
@@ -900,22 +1070,48 @@ fun SonoraAppShell(
                             targetState = routeKey,
                             modifier = backdropMod,
                             transitionSpec = {
-                                val bouncyFloat = spring<Float>(
-                                    dampingRatio = Spring.DampingRatioLowBouncy,
-                                    stiffness = Spring.StiffnessMediumLow
-                                )
-                                (fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
-                                    scaleIn(initialScale = 0.965f, animationSpec = bouncyFloat) +
-                                    slideInVertically(
-                                        initialOffsetY = { it / 28 },
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioLowBouncy,
-                                            stiffness = Spring.StiffnessMediumLow
-                                        )
-                                    )) togetherWith (
-                                    fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
-                                        scaleOut(targetScale = 0.985f)
+                                val reduce = settings.themeConfig.reduceMotion
+                                val isTabSwitch = initialState is NavTab && targetState is NavTab
+                                if (reduce) {
+                                    androidx.compose.animation.EnterTransition.None togetherWith
+                                        androidx.compose.animation.ExitTransition.None
+                                } else if (isTabSwitch) {
+                                    val fromIdx = visibleTabOrder.indexOf(initialState as NavTab).coerceAtLeast(0)
+                                    val toIdx = visibleTabOrder.indexOf(targetState as NavTab).coerceAtLeast(0)
+                                    val dir = if (toIdx >= fromIdx) 1 else -1
+                                    val slideSpring = spring<androidx.compose.ui.unit.IntOffset>(
+                                        dampingRatio = 0.86f,
+                                        stiffness = Spring.StiffnessMediumLow
                                     )
+                                    val fadeInSpec = androidx.compose.animation.core.tween<Float>(220)
+                                    val fadeOutSpec = androidx.compose.animation.core.tween<Float>(160)
+                                    (androidx.compose.animation.slideInHorizontally(
+                                        animationSpec = slideSpring,
+                                        initialOffsetX = { w -> dir * (w / 5) }
+                                    ) + fadeIn(animationSpec = fadeInSpec)) togetherWith (
+                                        androidx.compose.animation.slideOutHorizontally(
+                                            animationSpec = slideSpring,
+                                            targetOffsetX = { w -> -dir * (w / 6) }
+                                        ) + fadeOut(animationSpec = fadeOutSpec)
+                                    )
+                                } else {
+                                    val bouncyFloat = spring<Float>(
+                                        dampingRatio = Spring.DampingRatioLowBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                    (fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
+                                        scaleIn(initialScale = 0.965f, animationSpec = bouncyFloat) +
+                                        slideInVertically(
+                                            initialOffsetY = { it / 28 },
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            )
+                                        )) togetherWith (
+                                        fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
+                                            scaleOut(targetScale = 0.985f)
+                                        )
+                                }
                             },
                             label = "root_route_transition"
                         ) { key ->
@@ -1090,9 +1286,131 @@ fun SonoraAppShell(
                                         trackTags = trackTags,
                                         allNotes = allNotes,
                                         personalStates = personalStatesByFp,
+                                        statsReport = statsReport,
                                         onReshuffleMixes = { viewModel.reshuffleHomeMixes() },
                                         onOpenStats = { pushSubScreen(AppSubScreen.STATS_BACKUP) },
                                         onOpenDuplicates = { pushSubScreen(AppSubScreen.TAG_EDITOR) }
+                                    )
+                                }
+                                NavTab.CANVAS -> {
+                                    LaunchedEffect(Unit) {
+                                        viewModel.ensureDefaultCanvasBoard()
+                                    }
+                                    val resolvedBoardId = activeCanvasBoardId ?: canvasBoards.firstOrNull()?.id ?: 0L
+                                    val resolveCollectionTracks: (com.example.core.library.data.db.CanvasItemEntity) -> List<TrackEntity> = { item ->
+                                        val itemType = com.example.core.library.data.db.CanvasItemType.fromId(item.itemType)
+                                        when (itemType) {
+                                            com.example.core.library.data.db.CanvasItemType.SONG ->
+                                                allTracks.filter { it.fingerprint == item.stableRef }
+                                            com.example.core.library.data.db.CanvasItemType.ALBUM ->
+                                                allTracks.filter { it.album.equals(item.stableRef, ignoreCase = true) }
+                                            com.example.core.library.data.db.CanvasItemType.ARTIST ->
+                                                artistIndex.lookup(item.stableRef, settings.multiValueConfig)?.tracks
+                                                    ?: allTracks.filter { it.artist.contains(item.stableRef, ignoreCase = true) }
+                                            com.example.core.library.data.db.CanvasItemType.GENRE ->
+                                                artistIndex.lookupGenre(item.stableRef, settings.multiValueConfig)
+                                                    ?: allTracks.filter { it.genre.contains(item.stableRef, ignoreCase = true) }
+                                            com.example.core.library.data.db.CanvasItemType.FOLDER ->
+                                                allTracks.filter { it.folderPath.equals(item.stableRef, ignoreCase = true) }
+                                            com.example.core.library.data.db.CanvasItemType.MOOD -> {
+                                                val moodId = item.stableRef.toLongOrNull()
+                                                val fps = trackMoods.filter { it.moodId == moodId }.map { it.fingerprint }.toHashSet()
+                                                allTracks.filter { it.fingerprint in fps }
+                                            }
+                                            com.example.core.library.data.db.CanvasItemType.TAG -> {
+                                                val tagId = item.stableRef.toLongOrNull()
+                                                val fps = trackTags.filter { it.tagId == tagId }.map { it.fingerprint }.toHashSet()
+                                                allTracks.filter { it.fingerprint in fps }
+                                            }
+                                            com.example.core.library.data.db.CanvasItemType.PLAYLIST,
+                                            com.example.core.library.data.db.CanvasItemType.SMART_PLAYLIST -> emptyList()
+                                            else -> emptyList()
+                                        }
+                                    }
+                                    val playlistEntities = remember(playlists) {
+                                        playlists.map {
+                                            com.example.core.library.data.db.PlaylistEntity(
+                                                id = it.id,
+                                                name = it.name,
+                                                description = it.description,
+                                                isSmart = it.isSmart,
+                                                smartRuleJson = it.smartRuleJson,
+                                                isPinned = it.isPinned,
+                                                createdAtMs = it.createdAtMs,
+                                                updatedAtMs = it.updatedAtMs
+                                            )
+                                        }
+                                    }
+                                    FreestyleCanvasScreen(
+                                        boards = canvasBoards,
+                                        activeBoardId = resolvedBoardId,
+                                        items = activeCanvasItems,
+                                        tracks = allTracks,
+                                        playlists = playlistEntities,
+                                        moods = allMoods,
+                                        tags = allTags,
+                                        bottomPadding = listBottomPad,
+                                        onSelectBoard = viewModel::selectCanvasBoard,
+                                        onCreateBoard = viewModel::addCanvasBoard,
+                                        onRenameBoard = { b, name -> viewModel.renameCanvasBoard(b.id, name) },
+                                        onDeleteBoard = { b -> viewModel.deleteCanvasBoard(b.id) },
+                                        onReorderBoards = { from, to ->
+                                            val mutable = canvasBoards.map { it.id }.toMutableList()
+                                            if (from in mutable.indices && to in mutable.indices) {
+                                                val moved = mutable.removeAt(from)
+                                                mutable.add(to, moved)
+                                                viewModel.reorderCanvasBoards(mutable)
+                                            }
+                                        },
+                                        onSaveViewport = viewModel::updateCanvasViewport,
+                                        onSaveItems = viewModel::replaceCanvasBoardItems,
+                                        onAddRequests = { bId, reqs, _, _, _ ->
+                                            viewModel.addItemsToCanvas(reqs, targetBoardId = bId)
+                                        },
+                                        onOpenItem = { item ->
+                                            val itemType = com.example.core.library.data.db.CanvasItemType.fromId(item.itemType)
+                                            when (itemType) {
+                                                com.example.core.library.data.db.CanvasItemType.SONG -> {
+                                                    val match = allTracks.firstOrNull { it.fingerprint == item.stableRef }
+                                                    if (match != null) viewModel.playFromList(listOf(match), 0)
+                                                }
+                                                com.example.core.library.data.db.CanvasItemType.ALBUM ->
+                                                    pushEntity(EntityPageTarget(EntityKind.ALBUM, item.stableRef))
+                                                com.example.core.library.data.db.CanvasItemType.ARTIST ->
+                                                    openArtistSmart(item.stableRef)
+                                                com.example.core.library.data.db.CanvasItemType.GENRE ->
+                                                    openGenreSmart(item.stableRef)
+                                                com.example.core.library.data.db.CanvasItemType.FOLDER ->
+                                                    pushEntity(EntityPageTarget(EntityKind.FOLDER, item.stableRef))
+                                                com.example.core.library.data.db.CanvasItemType.PLAYLIST,
+                                                com.example.core.library.data.db.CanvasItemType.SMART_PLAYLIST -> {
+                                                    val plId = item.stableRef.removePrefix("pl:").toLongOrNull()
+                                                    val pl = playlists.firstOrNull { it.id == plId }
+                                                    if (pl != null) pushPlaylist(PlaylistDetailTarget.User(pl.id))
+                                                }
+                                                com.example.core.library.data.db.CanvasItemType.MOOD,
+                                                com.example.core.library.data.db.CanvasItemType.TAG -> {
+                                                    val list = resolveCollectionTracks(item)
+                                                    if (list.isNotEmpty()) viewModel.playFromList(list, 0)
+                                                }
+                                                else -> Unit
+                                            }
+                                        },
+                                        onPlayCollection = { item ->
+                                            val itemType = com.example.core.library.data.db.CanvasItemType.fromId(item.itemType)
+                                            val plId = item.stableRef.removePrefix("pl:").toLongOrNull()
+                                            if ((itemType == com.example.core.library.data.db.CanvasItemType.PLAYLIST ||
+                                                itemType == com.example.core.library.data.db.CanvasItemType.SMART_PLAYLIST) && plId != null) {
+                                                scope.launch {
+                                                    val list = viewModel.getTracksForPlaylist(plId)
+                                                    if (list.isNotEmpty()) viewModel.playFromList(list, 0)
+                                                }
+                                            } else {
+                                                val list = resolveCollectionTracks(item)
+                                                if (list.isNotEmpty()) viewModel.playFromList(list, 0)
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxSize()
                                     )
                                 }
                                 else -> {

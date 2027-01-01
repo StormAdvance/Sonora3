@@ -6,7 +6,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.nio.charset.Charset
 
 class TagToolsTest {
 
@@ -52,9 +51,9 @@ class TagToolsTest {
     )
 
     @Test
-    fun `cleanupWhitespaceAndCase normalizes underscores and preserves Arabic`() {
+    fun `cleanupWhitespaceAndCase normalizes underscores and preserves non-Latin script`() {
         assertEquals("Midnight Breeze", TagTools.cleanupWhitespaceAndCase("  midnight_  BREEZE  ", titleCase = true))
-        assertEquals("فيروز صبح", TagTools.cleanupWhitespaceAndCase("  فيروز   صبح ", titleCase = true))
+        assertEquals("Café東京", TagTools.cleanupWhitespaceAndCase("  Café東京  ", titleCase = true))
     }
 
     @Test
@@ -67,15 +66,6 @@ class TagToolsTest {
 
         val t = track(3, "Ya Ana", "Fairuz", ext = "flac")
         assertEquals("03 - Fairuz - Ya Ana.flac", TagTools.formatTagsToFilename(t, "%track% - %artist% - %title%"))
-    }
-
-    @Test
-    fun `repairArabicMojibake recovers Windows-1256 Arabic text`() {
-        val original = "فيروز صباح الخير"
-        val bytes = original.toByteArray(Charset.forName("windows-1256"))
-        val garbled = String(bytes, Charset.forName("ISO-8859-1"))
-        val repaired = TagTools.repairArabicMojibake(garbled)
-        assertEquals(original, repaired)
     }
 
     @Test

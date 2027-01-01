@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Album
 import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.DashboardCustomize
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Home
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.QueueMusic
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Folder
@@ -157,6 +159,7 @@ fun NavTab.icon(selected: Boolean): ImageVector = when (this) {
     NavTab.LIKED -> if (selected) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder
     NavTab.GENRES -> if (selected) Icons.Rounded.Category else Icons.Outlined.Category
     NavTab.FOLDERS -> if (selected) Icons.Rounded.Folder else Icons.Outlined.Folder
+    NavTab.CANVAS -> if (selected) Icons.Rounded.DashboardCustomize else Icons.Outlined.DashboardCustomize
 }
 
 /**

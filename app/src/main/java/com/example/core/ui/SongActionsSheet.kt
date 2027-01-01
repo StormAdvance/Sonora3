@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
@@ -91,6 +92,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.designsystem.segmentedCardShape
 import com.example.core.library.data.db.BookmarkEntity
+import com.example.core.library.data.db.CanvasItemType
 import com.example.core.library.data.db.MoodEntity
 import com.example.core.library.data.db.NoteEntity
 import com.example.core.library.data.db.TagEntity
@@ -169,6 +171,7 @@ fun SongActionsSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val canvasActions = LocalSonoraCanvasActions.current
     val track = request.track
     val isFav = personalState?.isFavorite == true
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -285,6 +288,20 @@ fun SongActionsSheet(
             } ?: "Rating"
             ActionGroup("Organize", listOf(
                 SongMenuItem(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist", "song_action_add_playlist") { onDismiss(); onAddToPlaylist() },
+                SongMenuItem(Icons.Rounded.DashboardCustomize, "Add to Freestyle Canvas", "song_action_add_canvas") {
+                    canvasActions.addItem(
+                        CanvasAddRequest(
+                            type = CanvasItemType.SONG,
+                            stableRef = track.fingerprint,
+                            title = track.title.ifBlank { track.displayName },
+                            subtitle = track.artist.ifBlank { "Unknown artist" },
+                            artUri = track.contentUri,
+                            artFilePath = track.filePath,
+                            artAlbumId = track.albumId
+                        )
+                    )
+                    onDismiss()
+                },
                 SongMenuItem(
                     if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     if (isFav) "Remove from favorites" else "Add to favorites",

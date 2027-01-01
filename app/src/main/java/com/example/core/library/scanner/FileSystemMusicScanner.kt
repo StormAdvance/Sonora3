@@ -11,6 +11,7 @@ import android.webkit.MimeTypeMap
 import com.example.core.library.data.db.TrackEntity
 import com.example.core.library.data.prefs.ScanSettings
 import com.example.core.ui.ThumbnailDiskCache
+import com.kyant.taglib.AudioPropertiesReadStyle
 import com.kyant.taglib.TagLib
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -174,6 +175,7 @@ object FileSystemMusicScanner {
         settings: ScanSettings,
         existingTracks: List<TrackEntity>,
         mediaStoreHintsByPath: Map<String, ScannedAudioRecord>,
+        forceFullReindex: Boolean = false,
         onProgress: (ScanProgress) -> Unit = {}
     ): Pair<List<ScannedAudioRecord>, Set<String>> = withContext(Dispatchers.IO) {
         if (!hasAllFilesAccess()) return@withContext emptyList<ScannedAudioRecord>() to emptySet()
@@ -201,7 +203,8 @@ object FileSystemMusicScanner {
         val extRootPrefix = root.absolutePath.trimEnd('/') + "/"
         val newFilesSync = Collections.synchronizedList(newFilesForMediaScanner)
         val processedCount = AtomicInteger(0)
-        val semaphore = Semaphore(4)
+        val parallelism = minOf(4, Runtime.getRuntime().availableProcessors().coerceAtLeast(2))
+        val semaphore = Semaphore(parallelism)
 
         val records = coroutineScope {
             discoveredFiles.map { file ->
@@ -211,7 +214,9 @@ object FileSystemMusicScanner {
                     val pathKey = normalizePathKey(path)
                     val existing = existingByPath[pathKey]
                     val msHint = mediaStoreHintsByPath[pathKey]
-                    if (msHint == null) {
+                    val sizeBytes = file.length().coerceAtLeast(0L)
+                    val modifiedMs = file.lastModified().coerceAtLeast(0L)
+                    if (msHint == null && LibraryScanCoordinator.shouldSubmitToMediaScanner(path, sizeBytes, modifiedMs)) {
                         newFilesSync.add(path)
                     }
                     val folderPath = file.parent ?: ""
@@ -220,11 +225,10 @@ object FileSystemMusicScanner {
                     }
                     val folderName = displayFolder.substringAfterLast('/').ifBlank { "Music" }
                     val ext = file.extension.lowercase()
-                    val sizeBytes = file.length().coerceAtLeast(0L)
-                    val modifiedMs = file.lastModified().coerceAtLeast(0L)
 
                     // Fast path: unchanged file already indexed cleanly in Room — keep exact record!
-                    val unchanged = existing != null &&
+                    val unchanged = !forceFullReindex &&
+                        existing != null &&
                         existing.sizeBytes == sizeBytes &&
                         existing.lastModifiedMs > 0L &&
                         kotlin.math.abs(existing.lastModifiedMs - modifiedMs) < 2_000L &&
@@ -286,6 +290,7 @@ object FileSystemMusicScanner {
         }
 
         if (newFilesForMediaScanner.isNotEmpty()) {
+            LibraryScanCoordinator.markOwnMediaStoreWrite()
             runCatching {
                 MediaScannerConnection.scanFile(
                     context,
@@ -336,11 +341,32 @@ object FileSystemMusicScanner {
         var sampleRateHz = msHint?.sampleRateHz
         var unreadable = false
 
-        // Read rich tags directly with TagLib when available
+        // Read rich tags and audio stream properties directly with TagLib from one FD
         runCatching {
-            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                val fd = pfd.detachFd()
-                val meta = TagLib.getMetadata(fd, readPictures = false)
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+                if (durationMs <= 0L || bitrateKbps == null || sampleRateHz == null) {
+                    val audioProps = runCatching {
+                        descriptor.dup().use { dup ->
+                            TagLib.getAudioProperties(dup.detachFd(), AudioPropertiesReadStyle.Average)
+                        }
+                    }.getOrNull()
+                    if (audioProps != null) {
+                        if (durationMs <= 0L && audioProps.length > 0) {
+                            durationMs = audioProps.length * 1000L
+                        }
+                        if (bitrateKbps == null && audioProps.bitrate > 0) {
+                            bitrateKbps = audioProps.bitrate
+                        }
+                        if (sampleRateHz == null && audioProps.sampleRate > 0) {
+                            sampleRateHz = audioProps.sampleRate
+                        }
+                    }
+                }
+                val meta = runCatching {
+                    descriptor.dup().use { dup ->
+                        TagLib.getMetadata(dup.detachFd(), readPictures = false)
+                    }
+                }.getOrNull()
                 val props = meta?.propertyMap.orEmpty()
                 fun firstTag(vararg keys: String): String =
                     keys.firstNotNullOfOrNull { k ->

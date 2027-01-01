@@ -271,31 +271,32 @@ fun SonoraAnimatedBackground(
         if (artworkPalette != null && artworkPalette.isFromArtwork) artworkPalette
         else SonoraArtworkPalette.fromAccent(tokens.accentSeedColor)
     }
+    val satBoost = 0.55f + clampedIntensity * 0.70f
 
     // Dark base strictly in tone 6..12; light mode gets airy tonal base.
     val targetBase = remember(palette, isDark) {
-        if (isDark) SonoraColorEngine.toneColor(palette.dominant, tone = 9f, chromaScale = 0.36f)
-        else SonoraColorEngine.toneColor(palette.dominant, tone = 89f, chromaScale = 0.32f)
+        if (isDark) SonoraColorEngine.toneColor(palette.dominant, tone = 8f, chromaScale = 0.34f)
+        else SonoraColorEngine.toneColor(palette.dominant, tone = 90f, chromaScale = 0.30f)
     }
-    val targetC1 = remember(palette, isDark) {
-        if (isDark) SonoraColorEngine.toneColor(palette.vibrant, tone = 28f, chromaScale = 0.85f)
-        else SonoraColorEngine.toneColor(palette.vibrant, tone = 74f, chromaScale = 0.72f)
+    val targetC1 = remember(palette, isDark, satBoost) {
+        if (isDark) SonoraColorEngine.toneColor(palette.vibrant, tone = 30f, chromaScale = (0.78f * satBoost).coerceIn(0.32f, 1.15f))
+        else SonoraColorEngine.toneColor(palette.vibrant, tone = 72f, chromaScale = (0.68f * satBoost).coerceIn(0.28f, 1.0f))
     }
-    val targetC2 = remember(palette, isDark) {
-        if (isDark) SonoraColorEngine.toneColor(palette.lightVibrant, tone = 34f, chromaScale = 0.78f)
-        else SonoraColorEngine.toneColor(palette.lightVibrant, tone = 80f, chromaScale = 0.65f)
+    val targetC2 = remember(palette, isDark, satBoost) {
+        if (isDark) SonoraColorEngine.toneColor(palette.lightVibrant, tone = 38f, chromaScale = (0.72f * satBoost).coerceIn(0.30f, 1.08f))
+        else SonoraColorEngine.toneColor(palette.lightVibrant, tone = 79f, chromaScale = (0.62f * satBoost).coerceIn(0.25f, 0.95f))
     }
-    val targetC3 = remember(palette, isDark) {
-        if (isDark) SonoraColorEngine.toneColor(palette.darkVibrant, tone = 19f, chromaScale = 0.74f)
-        else SonoraColorEngine.toneColor(palette.muted, tone = 70f, chromaScale = 0.58f)
+    val targetC3 = remember(palette, isDark, satBoost) {
+        if (isDark) SonoraColorEngine.toneColor(palette.darkVibrant, tone = 22f, chromaScale = (0.68f * satBoost).coerceIn(0.28f, 1.0f))
+        else SonoraColorEngine.toneColor(palette.muted, tone = 68f, chromaScale = (0.54f * satBoost).coerceIn(0.22f, 0.88f))
     }
-    val targetC4 = remember(palette, isDark) {
-        if (isDark) SonoraColorEngine.toneColor(palette.muted, tone = 24f, chromaScale = 0.62f)
-        else SonoraColorEngine.toneColor(palette.lightMuted, tone = 84f, chromaScale = 0.46f)
+    val targetC4 = remember(palette, isDark, satBoost) {
+        if (isDark) SonoraColorEngine.toneColor(palette.muted, tone = 26f, chromaScale = (0.58f * satBoost).coerceIn(0.24f, 0.92f))
+        else SonoraColorEngine.toneColor(palette.lightMuted, tone = 83f, chromaScale = (0.44f * satBoost).coerceIn(0.20f, 0.78f))
     }
 
-    // Dim artwork and light layers by ~45% in dark mode; keep bright & airy in light mode.
-    val darkDim = if (isDark) 0.55f else 1.0f
+    // Gentle dark dim preserves richness while keeping text crisp.
+    val darkDim = if (isDark) 0.72f else 1.0f
     val effectiveIntensity = clampedIntensity * darkDim
 
     // Update instantly when light/dark theme flips; smoothly crossfade 800ms between tracks.
@@ -392,16 +393,24 @@ fun SonoraAnimatedBackground(
                         drawRect(Brush.radialGradient(listOf(c1State.value.copy(alpha = darkDim), baseColorState.value)))
                     }
                 }
-                // Tonal scrim keeping contrast crisp in both dark & light modes
+                // Tonal scrim keeping contrast crisp without hiding artwork detail
                 Box(
                     Modifier
                         .fillMaxSize()
                         .drawBehind {
                             val baseColor = baseColorState.value
+                            val scrimBoost = (1f - clampedIntensity) * 0.28f
                             drawRect(
                                 Brush.verticalGradient(
-                                    if (isDark) listOf(baseColor.copy(alpha = 0.56f), baseColor.copy(alpha = 0.72f), baseColor.copy(alpha = 0.86f))
-                                    else listOf(baseColor.copy(alpha = 0.42f), baseColor.copy(alpha = 0.58f), baseColor.copy(alpha = 0.76f))
+                                    if (isDark) listOf(
+                                        baseColor.copy(alpha = (0.34f + scrimBoost).coerceIn(0.28f, 0.72f)),
+                                        baseColor.copy(alpha = (0.48f + scrimBoost).coerceIn(0.38f, 0.80f)),
+                                        baseColor.copy(alpha = (0.64f + scrimBoost).coerceIn(0.52f, 0.88f))
+                                    ) else listOf(
+                                        baseColor.copy(alpha = (0.26f + scrimBoost).coerceIn(0.20f, 0.62f)),
+                                        baseColor.copy(alpha = (0.40f + scrimBoost).coerceIn(0.32f, 0.72f)),
+                                        baseColor.copy(alpha = (0.58f + scrimBoost).coerceIn(0.48f, 0.82f))
+                                    )
                                 )
                             )
                         }
@@ -419,13 +428,15 @@ fun SonoraAnimatedBackground(
                     c4State = c4State,
                     clockState = clockState,
                     canAnimate = canAnimate,
+                    intensity = clampedIntensity,
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(
                     Modifier
                         .fillMaxSize()
                         .drawBehind {
-                            drawRect(baseColorState.value.copy(alpha = if (isDark) 0.45f else 0.22f))
+                            val scrimAlpha = (if (isDark) 0.22f else 0.10f) + (1f - clampedIntensity) * 0.36f
+                            drawRect(baseColorState.value.copy(alpha = scrimAlpha.coerceIn(0.08f, 0.68f)))
                         }
                 )
             }
@@ -534,7 +545,8 @@ fun SonoraAnimatedBackground(
                     Modifier
                         .fillMaxSize()
                         .drawBehind {
-                            drawRect(baseColorState.value.copy(alpha = if (isDark) 0.56f else 0.44f))
+                            val scrimAlpha = (if (isDark) 0.28f else 0.20f) + (1f - clampedIntensity) * 0.38f
+                            drawRect(baseColorState.value.copy(alpha = scrimAlpha.coerceIn(0.16f, 0.72f)))
                         }
                 )
             }
@@ -754,7 +766,8 @@ fun SonoraAnimatedBackground(
                     Modifier
                         .fillMaxSize()
                         .drawBehind {
-                            drawRect(baseColorState.value.copy(alpha = if (isDark) 0.46f else 0.56f))
+                            val scrimAlpha = (if (isDark) 0.26f else 0.30f) + (1f - clampedIntensity) * 0.34f
+                            drawRect(baseColorState.value.copy(alpha = scrimAlpha.coerceIn(0.18f, 0.70f)))
                         }
                 )
             }
@@ -816,6 +829,7 @@ private fun FluidMeshLayer(
     c4State: State<Color>,
     clockState: State<Float>,
     canAnimate: Boolean,
+    intensity: Float,
     modifier: Modifier = Modifier
 ) {
     val baseColor = baseColorState.value
@@ -831,12 +845,13 @@ private fun FluidMeshLayer(
         )
     }
     val t = if (canAnimate) clockState.value else 0.5f
+    val amp = 0.45f + intensity * 0.90f
     val points = arrayOf(
-        Offset(0f, 0f), Offset(0.5f + 0.12f * sin(t * 0.35f), 0f), Offset(1f, 0f),
-        Offset(0f, 0.5f + 0.10f * cos(t * 0.30f)),
-        Offset(0.5f + 0.18f * sin(t * 0.42f), 0.5f + 0.16f * cos(t * 0.38f)),
-        Offset(1f, 0.5f + 0.12f * sin(t * 0.28f + 1.2f)),
-        Offset(0f, 1f), Offset(0.5f + 0.14f * cos(t * 0.33f), 1f), Offset(1f, 1f)
+        Offset(0f, 0f), Offset(0.5f + 0.12f * amp * sin(t * 0.35f), 0f), Offset(1f, 0f),
+        Offset(0f, 0.5f + 0.10f * amp * cos(t * 0.30f)),
+        Offset(0.5f + 0.18f * amp * sin(t * 0.42f), 0.5f + 0.16f * amp * cos(t * 0.38f)),
+        Offset(1f, 0.5f + 0.12f * amp * sin(t * 0.28f + 1.2f)),
+        Offset(0f, 1f), Offset(0.5f + 0.14f * amp * cos(t * 0.33f), 1f), Offset(1f, 1f)
     )
     MeshGradient(
         width = 3,

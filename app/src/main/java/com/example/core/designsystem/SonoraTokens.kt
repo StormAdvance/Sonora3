@@ -531,7 +531,7 @@ data class ThemeConfig(
     val shapes: ElementShapeConfig = ElementShapeConfig(),
     val nowPlayingDesign: NowPlayingDesignId = NowPlayingDesignId.EXPRESSIVE,
     val backgroundStyle: BackgroundStyleId = BackgroundStyleId.ARTWORK_GLOW,
-    val backgroundIntensity: Float = 0.72f,
+    val backgroundIntensity: Float = 0.50f,
     val backgroundSpeed: Float = 0.55f,
     val progressBarStyle: ProgressBarStyleId = ProgressBarStyleId.THICK_CAPSULE,
     val gestures: GestureConfig = GestureConfig(),
@@ -542,7 +542,10 @@ data class ThemeConfig(
     val ambientSpeed: Float = 1.0f,
     val expressiveBgSaturation: Float = 0.92f,
     val expressiveBgBrightness: Float = 0.62f,
-    val expressiveBgStrength: Float = 0.88f
+    val expressiveBgStrength: Float = 0.88f,
+    val artReactiveEnabled: Boolean = false,
+    val artReactiveIntensity: Float = 0.50f,
+    val artReactiveBassBalance: Float = 0.70f
 ) {
     val effectiveAmbientEffects: List<AmbientEffectId>
         get() = activeAmbientEffects.distinct().take(3).ifEmpty { listOf(ambientEffect) }
@@ -569,6 +572,9 @@ data class ThemeConfig(
         put("expressiveBgSaturation", expressiveBgSaturation.toDouble())
         put("expressiveBgBrightness", expressiveBgBrightness.toDouble())
         put("expressiveBgStrength", expressiveBgStrength.toDouble())
+        put("artReactiveEnabled", artReactiveEnabled)
+        put("artReactiveIntensity", artReactiveIntensity.toDouble())
+        put("artReactiveBassBalance", artReactiveBassBalance.toDouble())
     }.toString()
 
     companion object {
@@ -594,7 +600,7 @@ data class ThemeConfig(
                 shapes = ElementShapeConfig.fromJson(obj.optJSONObject("shapes")),
                 nowPlayingDesign = NowPlayingDesignId.fromId(obj.optString("nowPlayingDesign", NowPlayingDesignId.EXPRESSIVE.id)),
                 backgroundStyle = BackgroundStyleId.fromId(obj.optString("backgroundStyle", BackgroundStyleId.ARTWORK_GLOW.id)),
-                backgroundIntensity = obj.optDouble("backgroundIntensity", 0.72).toFloat().coerceIn(0f, 1f),
+                backgroundIntensity = obj.optDouble("backgroundIntensity", 0.50).toFloat().coerceIn(0f, 1f),
                 backgroundSpeed = obj.optDouble("backgroundSpeed", 0.55).toFloat().coerceIn(0.1f, 2f),
                 progressBarStyle = ProgressBarStyleId.fromId(obj.optString("progressBarStyle", ProgressBarStyleId.THICK_CAPSULE.id)),
                 gestures = GestureConfig.fromJson(obj.optJSONObject("gestures")),
@@ -605,7 +611,10 @@ data class ThemeConfig(
                 ambientSpeed = obj.optDouble("ambientSpeed", 1.0).toFloat().coerceIn(0.2f, 2f),
                 expressiveBgSaturation = obj.optDouble("expressiveBgSaturation", 0.92).toFloat().coerceIn(0.1f, 1.5f),
                 expressiveBgBrightness = obj.optDouble("expressiveBgBrightness", 0.62).toFloat().coerceIn(0.25f, 0.95f),
-                expressiveBgStrength = obj.optDouble("expressiveBgStrength", 0.88).toFloat().coerceIn(0.1f, 1.0f)
+                expressiveBgStrength = obj.optDouble("expressiveBgStrength", 0.88).toFloat().coerceIn(0.1f, 1.0f),
+                artReactiveEnabled = obj.optBoolean("artReactiveEnabled", false),
+                artReactiveIntensity = obj.optDouble("artReactiveIntensity", 0.50).toFloat().coerceIn(0f, 1f),
+                artReactiveBassBalance = obj.optDouble("artReactiveBassBalance", 0.70).toFloat().coerceIn(0f, 1f)
             )
         }
     }

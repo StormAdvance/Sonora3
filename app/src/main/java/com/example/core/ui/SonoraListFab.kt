@@ -20,9 +20,9 @@ import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
@@ -52,7 +52,7 @@ private fun ListFabAction.icon(): ImageVector = when (this) {
     ListFabAction.PLAY_ALL -> Icons.Rounded.PlayArrow
     ListFabAction.SHUFFLE_ALL -> Icons.Rounded.Shuffle
     ListFabAction.SURPRISE_ME -> Icons.Rounded.AutoAwesome
-    ListFabAction.GO_TO_CURRENT -> Icons.Rounded.GraphicEq
+    ListFabAction.GO_TO_CURRENT -> Icons.Rounded.MyLocation
     ListFabAction.RESUME_LIST -> Icons.Rounded.Restore
     ListFabAction.PLAY_FAVORITES -> Icons.Rounded.Favorite
     ListFabAction.ADD_SONGS -> Icons.Rounded.Add

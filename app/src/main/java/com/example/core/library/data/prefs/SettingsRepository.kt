@@ -67,11 +67,12 @@ enum class NavTab(val id: String, val label: String) {
     PLAYLISTS("PLAYLISTS", "Playlists"),
     LIKED("LIKED", "Liked"),
     GENRES("GENRES", "Genres"),
-    FOLDERS("FOLDERS", "Folders");
+    FOLDERS("FOLDERS", "Folders"),
+    CANVAS("CANVAS", "Canvas");
 
     companion object {
         val DEFAULT_ORDER: List<NavTab> = listOf(
-            HOME, SONGS, ALBUMS, ARTISTS, PLAYLISTS, LIKED, GENRES, FOLDERS
+            HOME, SONGS, ALBUMS, ARTISTS, PLAYLISTS, LIKED, GENRES, FOLDERS, CANVAS
         )
         val DEFAULT_VISIBLE: Set<String> = setOf(
             HOME.id, SONGS.id, ALBUMS.id, PLAYLISTS.id
@@ -106,6 +107,7 @@ data class ScanSettings(
     val respectNoMedia: Boolean = true,
     val minDurationSeconds: Int = 15,
     val minFileSizeKb: Int = 64,
+    val scanFilterConfig: ScanFilterConfig = ScanFilterConfig.Default,
     val lastScanEpochMs: Long = 0L
 ) {
     fun effectiveIncludedFolders(): Set<String> = when {
@@ -244,8 +246,14 @@ data class SonoraSettings(
     val perOutputDspProfilesJson: String = "",
     val lyricsFolderTreeUri: String = "",
     val backupFolderTreeUri: String = "",
+    val backupFolderPath: String = "",
     val autoBackupEnabled: Boolean = false,
+    val autoBackupInterval: Int = 1,
+    val autoBackupUnit: String = "days",
+    val autoBackupKeepCount: Int = 5,
+    val autoBackupCategoriesCsv: String = "",
     val lastBackupMs: Long = 0L,
+    val lastBackupError: String = "",
     val homeTabId: String = NavTab.HOME.id,
     val preferLrcOverEmbedded: Boolean = true,
     val preferSyncedLyrics: Boolean = true,
@@ -279,7 +287,9 @@ data class SonoraSettings(
     val mixReshuffleSeed: Int = 0,
     val mixReshuffleEpochDay: Long = 0L,
     // Task 7: Songs hidden from library (matched by audio fingerprint)
-    val hiddenTrackFingerprints: Set<String> = emptySet()
+    val hiddenTrackFingerprints: Set<String> = emptySet(),
+    // Part 1 Phase 3.2: Customizable song card swipe actions
+    val swipeActions: SwipeActionsConfig = SwipeActionsConfig.Default
 ) {
     fun effectiveHomeTab(): NavTab {
         val visible = visibleOrderedTabs()
@@ -312,8 +322,14 @@ class SettingsRepository(private val context: Context) {
         val PER_OUTPUT_DSP_JSON = stringPreferencesKey("per_output_dsp_profiles_json")
         val LYRICS_FOLDER_URI = stringPreferencesKey("lyrics_folder_tree_uri")
         val BACKUP_FOLDER_URI = stringPreferencesKey("backup_folder_tree_uri")
+        val BACKUP_FOLDER_PATH = stringPreferencesKey("backup_folder_path")
         val AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
+        val AUTO_BACKUP_INTERVAL = intPreferencesKey("auto_backup_interval")
+        val AUTO_BACKUP_UNIT = stringPreferencesKey("auto_backup_unit")
+        val AUTO_BACKUP_KEEP_COUNT = intPreferencesKey("auto_backup_keep_count")
+        val AUTO_BACKUP_CATEGORIES_CSV = stringPreferencesKey("auto_backup_categories_csv")
         val LAST_BACKUP_MS = longPreferencesKey("last_backup_ms")
+        val LAST_BACKUP_ERROR = stringPreferencesKey("last_backup_error")
         val PARTICLES_ENABLED = booleanPreferencesKey("particles_enabled")
 
         // Phase 5 Navigation tabs
@@ -399,6 +415,9 @@ class SettingsRepository(private val context: Context) {
 
         // Task 7: Hidden songs
         val HIDDEN_TRACK_FPS = stringSetPreferencesKey("hidden_track_fingerprints")
+        // Part 1 Phase 2.4 & 3.2: Independent scan filters & swipe actions
+        val SCAN_FILTER_JSON = stringPreferencesKey("scan_filter_config_json")
+        val SWIPE_ACTIONS_JSON = stringPreferencesKey("swipe_actions_config_json")
     }
 
     val settingsFlow: Flow<SonoraSettings> = context.sonoraDataStore.data.map { prefs ->
@@ -434,8 +453,14 @@ class SettingsRepository(private val context: Context) {
             perOutputDspProfilesJson = prefs[Keys.PER_OUTPUT_DSP_JSON] ?: "",
             lyricsFolderTreeUri = prefs[Keys.LYRICS_FOLDER_URI] ?: "",
             backupFolderTreeUri = prefs[Keys.BACKUP_FOLDER_URI] ?: "",
+            backupFolderPath = prefs[Keys.BACKUP_FOLDER_PATH] ?: "",
             autoBackupEnabled = prefs[Keys.AUTO_BACKUP_ENABLED] ?: false,
+            autoBackupInterval = (prefs[Keys.AUTO_BACKUP_INTERVAL] ?: 1).coerceIn(1, 365),
+            autoBackupUnit = prefs[Keys.AUTO_BACKUP_UNIT] ?: "days",
+            autoBackupKeepCount = (prefs[Keys.AUTO_BACKUP_KEEP_COUNT] ?: 5).coerceIn(1, 50),
+            autoBackupCategoriesCsv = prefs[Keys.AUTO_BACKUP_CATEGORIES_CSV] ?: "",
             lastBackupMs = prefs[Keys.LAST_BACKUP_MS] ?: 0L,
+            lastBackupError = prefs[Keys.LAST_BACKUP_ERROR] ?: "",
             homeTabId = prefs[Keys.HOME_TAB_ID] ?: NavTab.HOME.id,
             preferLrcOverEmbedded = prefs[Keys.PREFER_LRC_OVER_EMBEDDED] ?: true,
             preferSyncedLyrics = prefs[Keys.PREFER_SYNCED_LYRICS] ?: true,
@@ -464,7 +489,8 @@ class SettingsRepository(private val context: Context) {
             initialImportCutoffSec = prefs[Keys.INITIAL_IMPORT_CUTOFF_SEC] ?: 0L,
             mixReshuffleSeed = prefs[Keys.MIX_RESHUFFLE_SEED] ?: 0,
             mixReshuffleEpochDay = prefs[Keys.MIX_RESHUFFLE_EPOCH_DAY] ?: 0L,
-            hiddenTrackFingerprints = prefs[Keys.HIDDEN_TRACK_FPS] ?: emptySet()
+            hiddenTrackFingerprints = prefs[Keys.HIDDEN_TRACK_FPS] ?: emptySet(),
+            swipeActions = SwipeActionsConfig.fromJson(prefs[Keys.SWIPE_ACTIONS_JSON])
         )
     }
 
@@ -482,6 +508,14 @@ class SettingsRepository(private val context: Context) {
         val selected = prefs[Keys.SELECTED_FOLDERS]
             ?: if (mode == FolderFilterMode.INCLUSIVE) legacyIncluded else legacyExcluded
 
+        val legacyMinDur = prefs[Keys.MIN_DURATION_SEC] ?: 15
+        val legacyMinKb = prefs[Keys.MIN_FILE_SIZE_KB] ?: 64
+        val legacyHideShort = prefs[Keys.HIDE_SHORT_CLIPS] ?: true
+        val filterConfig = ScanFilterConfig.fromJson(
+            raw = prefs[Keys.SCAN_FILTER_JSON],
+            legacyMinDurationSec = if (legacyHideShort) legacyMinDur else 0,
+            legacyMinSizeBytes = if (legacyHideShort && legacyMinKb > 0) legacyMinKb.toLong() * 1024L else 0L
+        )
         return ScanSettings(
             musicSourceMode = MusicSourceMode.fromId(prefs[Keys.MUSIC_SOURCE_MODE]),
             folderMode = mode,
@@ -489,10 +523,11 @@ class SettingsRepository(private val context: Context) {
             includedFolders = if (mode == FolderFilterMode.INCLUSIVE) selected else emptySet(),
             excludedFolders = if (mode == FolderFilterMode.EXCLUSIVE) selected else emptySet(),
             hideRecordings = prefs[Keys.HIDE_RECORDINGS] ?: true,
-            hideShortClips = prefs[Keys.HIDE_SHORT_CLIPS] ?: true,
+            hideShortClips = filterConfig.ignoreShorterEnabled || filterConfig.ignoreSmallerEnabled,
             respectNoMedia = prefs[Keys.RESPECT_NOMEDIA] ?: true,
-            minDurationSeconds = prefs[Keys.MIN_DURATION_SEC] ?: 15,
-            minFileSizeKb = prefs[Keys.MIN_FILE_SIZE_KB] ?: 64,
+            minDurationSeconds = filterConfig.ignoreShorterSeconds,
+            minFileSizeKb = filterConfig.ignoreSmallerKb,
+            scanFilterConfig = filterConfig,
             lastScanEpochMs = prefs[Keys.LAST_SCAN_MS] ?: 0L
         )
     }
@@ -621,11 +656,25 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.INCLUDED_FOLDERS] = updated.effectiveIncludedFolders()
             prefs[Keys.EXCLUDED_FOLDERS] = updated.effectiveExcludedFolders()
             prefs[Keys.HIDE_RECORDINGS] = updated.hideRecordings
-            prefs[Keys.HIDE_SHORT_CLIPS] = updated.hideShortClips
+            prefs[Keys.HIDE_SHORT_CLIPS] = updated.scanFilterConfig.ignoreShorterEnabled || updated.scanFilterConfig.ignoreSmallerEnabled
             prefs[Keys.RESPECT_NOMEDIA] = updated.respectNoMedia
-            prefs[Keys.MIN_DURATION_SEC] = updated.minDurationSeconds
-            prefs[Keys.MIN_FILE_SIZE_KB] = updated.minFileSizeKb
+            prefs[Keys.MIN_DURATION_SEC] = updated.scanFilterConfig.ignoreShorterSeconds
+            prefs[Keys.MIN_FILE_SIZE_KB] = updated.scanFilterConfig.ignoreSmallerKb
+            prefs[Keys.SCAN_FILTER_JSON] = updated.scanFilterConfig.toJson()
             prefs[Keys.LAST_SCAN_MS] = updated.lastScanEpochMs
+        }
+    }
+
+    suspend fun setSwipeActions(config: SwipeActionsConfig) {
+        context.sonoraDataStore.edit { prefs ->
+            prefs[Keys.SWIPE_ACTIONS_JSON] = config.toJson()
+        }
+    }
+
+    suspend fun updateSwipeActions(transform: (SwipeActionsConfig) -> SwipeActionsConfig) {
+        context.sonoraDataStore.edit { prefs ->
+            val current = SwipeActionsConfig.fromJson(prefs[Keys.SWIPE_ACTIONS_JSON])
+            prefs[Keys.SWIPE_ACTIONS_JSON] = transform(current).toJson()
         }
     }
 
@@ -727,15 +776,47 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun setBackupFolderPath(path: String) {
+        context.sonoraDataStore.edit { prefs ->
+            prefs[Keys.BACKUP_FOLDER_PATH] = path
+        }
+    }
+
     suspend fun setAutoBackupEnabled(enabled: Boolean) {
         context.sonoraDataStore.edit { prefs ->
             prefs[Keys.AUTO_BACKUP_ENABLED] = enabled
         }
     }
 
+    suspend fun setAutoBackupSchedule(interval: Int, unit: String) {
+        context.sonoraDataStore.edit { prefs ->
+            prefs[Keys.AUTO_BACKUP_INTERVAL] = interval.coerceIn(1, 365)
+            prefs[Keys.AUTO_BACKUP_UNIT] = unit
+        }
+    }
+
+    suspend fun setAutoBackupKeepCount(count: Int) {
+        context.sonoraDataStore.edit { prefs ->
+            prefs[Keys.AUTO_BACKUP_KEEP_COUNT] = count.coerceIn(1, 50)
+        }
+    }
+
+    suspend fun setAutoBackupCategoriesCsv(csv: String) {
+        context.sonoraDataStore.edit { prefs ->
+            prefs[Keys.AUTO_BACKUP_CATEGORIES_CSV] = csv
+        }
+    }
+
     suspend fun setLastBackupMs(epochMs: Long) {
         context.sonoraDataStore.edit { prefs ->
             prefs[Keys.LAST_BACKUP_MS] = epochMs
+            prefs[Keys.LAST_BACKUP_ERROR] = ""
+        }
+    }
+
+    suspend fun setLastBackupError(error: String) {
+        context.sonoraDataStore.edit { prefs ->
+            prefs[Keys.LAST_BACKUP_ERROR] = error
         }
     }
 
@@ -832,7 +913,9 @@ class SettingsRepository(private val context: Context) {
         initialImportCutoffSec: Long,
         mixReshuffleSeed: Int,
         mixReshuffleEpochDay: Long,
-        hiddenTrackFingerprints: Set<String> = emptySet()
+        hiddenTrackFingerprints: Set<String> = emptySet(),
+        scanFilterConfigJson: String = "",
+        swipeActionsConfigJson: String = ""
     ) {
         context.sonoraDataStore.edit { prefs ->
             prefs[Keys.REFRESH_ON_STARTUP] = refreshOnStartup
@@ -848,6 +931,12 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.MIX_RESHUFFLE_SEED] = mixReshuffleSeed
             prefs[Keys.MIX_RESHUFFLE_EPOCH_DAY] = mixReshuffleEpochDay
             prefs[Keys.HIDDEN_TRACK_FPS] = hiddenTrackFingerprints
+            if (scanFilterConfigJson.isNotBlank()) {
+                prefs[Keys.SCAN_FILTER_JSON] = scanFilterConfigJson
+            }
+            if (swipeActionsConfigJson.isNotBlank()) {
+                prefs[Keys.SWIPE_ACTIONS_JSON] = swipeActionsConfigJson
+            }
         }
     }
 

@@ -16,15 +16,9 @@ val SonoraMonoFont: FontFamily = FontFamily(
  * Registers every static 400-weight bundled `.ttf` truthfully as [FontWeight.Normal]
  * so Compose/Skia actually synthesizes crisp SemiBold / Bold / ExtraBold strokes when requested
  * on a [TextStyle] instead of silently rendering thin 400-weight glyphs.
- * Always pairs with bundled Cairo Arabic fallback for seamless bilingual titles & lyrics.
  */
 private fun staticFontFamily(resId: Int): FontFamily = FontFamily(
-    Font(resId = resId, weight = FontWeight.Normal),
-    Font(resId = R.font.cairo, weight = FontWeight.Normal)
-)
-
-private fun cairoArabicFont(): FontFamily = FontFamily(
-    Font(resId = R.font.cairo, weight = FontWeight.Normal)
+    Font(resId = resId, weight = FontWeight.Normal)
 )
 
 private data class FontPairRes(
@@ -53,11 +47,9 @@ fun sonoraPreviewDisplayFont(preset: FontPresetId): FontFamily =
 fun sonoraPreviewBodyFont(preset: FontPresetId): FontFamily =
     staticFontFamily(preset.resPair().bodyRes)
 
-fun sonoraArabicFallbackFont(): FontFamily = cairoArabicFont()
-
 /**
  * Heavy heading weight (900 / Black) for page titles, tab names, and playlist names.
- * Note: all 30 bundled TTF files in `res/font/` are static OS/2=400 files without variable `fvar`
+ * Note: bundled TTF files in `res/font/` are static OS/2=400 files without variable `fvar`
  * axes, so Compose/Skia synthesizes Black (900) from the 400-weight outlines.
  */
 fun sonoraHeavyWeight(preset: FontPresetId): FontWeight = FontWeight.Black
@@ -68,13 +60,12 @@ fun sonoraHeavyWeight(preset: FontPresetId): FontWeight = FontWeight.Black
  */
 fun sonoraTypography(
     preset: FontPresetId = FontPresetId.ROUNDED_BOLD,
-    isRtl: Boolean = false,
     fontScaleFactor: Float = 1f
 ): Typography {
     val pair = preset.resPair()
     val isRoundedBold = preset == FontPresetId.ROUNDED_BOLD
-    val displayFamily = if (isRtl) cairoArabicFont() else staticFontFamily(pair.displayRes)
-    val bodyFamily = if (isRtl) cairoArabicFont() else staticFontFamily(pair.bodyRes)
+    val displayFamily = staticFontFamily(pair.displayRes)
+    val bodyFamily = staticFontFamily(pair.bodyRes)
 
     val headingWeight = if (isRoundedBold) FontWeight.ExtraBold else FontWeight.Bold
     val titleWeight = if (isRoundedBold) FontWeight.Bold else FontWeight.SemiBold

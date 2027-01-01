@@ -169,44 +169,6 @@ fun InlineListSearchBar(
 }
 
 /**
- * Small resume banner displayed on lists that have a persisted [ListPlaybackMemoryEntity] (Part 9).
- */
-@Composable
-fun ListResumeChip(
-    memory: ListPlaybackMemoryEntity,
-    trackTitle: String,
-    onResume: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        onClick = onResume,
-        modifier = modifier.testTag("list_resume_chip")
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Restore,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = "Resume: $trackTitle · ${formatDuration(memory.positionMs)}",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-/**
  * Searchable multi-select sheet to add songs to a manual playlist (Part 6).
  */
 @OptIn(ExperimentalMaterial3Api::class)

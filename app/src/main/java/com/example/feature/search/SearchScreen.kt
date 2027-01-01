@@ -64,6 +64,7 @@ import com.example.core.ui.SonoraTrackRow
 import com.example.core.ui.pickWeightedSurpriseIndex
 import com.example.core.ui.rememberFabVisibleOnScroll
 import com.example.core.ui.shareTracks
+import com.example.core.ui.sonoraListEdgeFade
 import kotlinx.coroutines.launch
 import com.example.ui.SearchUiState
 import dev.chrisbanes.haze.hazeSource
@@ -226,7 +227,7 @@ fun SearchScreen(
                 searchState.query.isBlank() -> {
                     SonoraEmptyState(
                         title = "Find anything offline",
-                        subtitle = "Instant search with typo tolerance and Arabic normalization.",
+                        subtitle = "Instant search with accent folding and typo tolerance.",
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -241,7 +242,13 @@ fun SearchScreen(
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .sonoraListEdgeFade(
+                                    listState = listState,
+                                    topFadeHeight = 28.dp,
+                                    bottomFadeHeight = (bottomPadding * 0.6f).coerceIn(64.dp, 120.dp)
+                                ),
                             contentPadding = PaddingValues(
                                 start = 16.dp,
                                 end = 16.dp,

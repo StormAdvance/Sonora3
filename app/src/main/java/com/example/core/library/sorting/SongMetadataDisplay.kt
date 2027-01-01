@@ -63,17 +63,21 @@ data class SongMetadataDisplayConfig(
 
     fun formatNextToTitleBadges(
         track: TrackEntity,
-        personalState: TrackPersonalStateEntity? = null
+        personalState: TrackPersonalStateEntity? = null,
+        suppressPlayCount: Boolean = false
     ): List<String> = nextToTitle.mapNotNull { field ->
-        formatField(field, track, personalState)
+        if (suppressPlayCount && field == SongMetadataField.PLAY_COUNT) null
+        else formatField(field, track, personalState)
     }
 
     fun formatUnderTitleLine(
         track: TrackEntity,
-        personalState: TrackPersonalStateEntity? = null
+        personalState: TrackPersonalStateEntity? = null,
+        suppressPlayCount: Boolean = false
     ): String {
         val parts = underTitle.mapNotNull { field ->
-            formatField(field, track, personalState)
+            if (suppressPlayCount && field == SongMetadataField.PLAY_COUNT) null
+            else formatField(field, track, personalState)
         }
         return parts.joinToString(" • ")
     }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -85,11 +86,21 @@ fun NowPlayingInfoBlock(
     onOpenGenre: ((String) -> Unit)? = null,
     textColor: Color = MaterialTheme.colorScheme.onSurface,
     mutedColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    overrideAlignment: InfoAlignment? = null
+    overrideAlignment: InfoAlignment? = null,
+    titleScaleFactor: Float = 1f,
+    artistScaleFactor: Float = 1f,
+    heavyWeightOverride: FontWeight? = null,
+    titleMaxLines: Int = 1,
+    suppressTitleAndArtist: Boolean = false
 ) {
     val reduceMotion = SonoraTheme.tokens.motion.reduceMotion
     val controlsEnabled = LocalNowPlayingStageContext.current.controlsEnabled
-    val rows = remember(config, designId) { config.visibleRowsFor(designId) }
+    val rows = remember(config, designId, suppressTitleAndArtist) {
+        val base = config.visibleRowsFor(designId)
+        if (suppressTitleAndArtist) {
+            base.filter { it.field != SongMetadataField.TITLE && it.field != SongMetadataField.ARTIST }
+        } else base
+    }
     val alignment = overrideAlignment ?: config.alignment
     val horizontalAlign = if (alignment == InfoAlignment.START) Alignment.Start else Alignment.CenterHorizontally
     val textAlign = if (alignment == InfoAlignment.START) TextAlign.Start else TextAlign.Center
@@ -109,12 +120,13 @@ fun NowPlayingInfoBlock(
         rows.forEach { row ->
             val rowHeight = row.textSize.rowHeightDp.dp
             val isTitle = row.field == SongMetadataField.TITLE
+            val isArtist = row.field == SongMetadataField.ARTIST
 
             if (row.field == SongMetadataField.RATING) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(rowHeight)
+                        .heightIn(min = rowHeight)
                         .clickable(enabled = controlsEnabled && onSetRatingHalfStars != null) {
                             showRatingDialog = true
                         },
@@ -153,7 +165,7 @@ fun NowPlayingInfoBlock(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(rowHeight)
+                        .heightIn(min = rowHeight)
                         .then(
                             if (clickAction != null && value.isNotBlank()) {
                                 Modifier.clickable(enabled = controlsEnabled, onClick = clickAction)
@@ -164,30 +176,40 @@ fun NowPlayingInfoBlock(
                     contentAlignment = if (alignment == InfoAlignment.START) Alignment.CenterStart else Alignment.Center
                 ) {
                     if (value.isNotBlank()) {
+                        val effectiveFontSp = when {
+                            isTitle -> row.textSize.fontSizeSp * titleScaleFactor
+                            isArtist -> row.textSize.fontSizeSp * artistScaleFactor
+                            else -> row.textSize.fontSizeSp
+                        }
                         val fontWeight = when {
-                            isTitle -> FontWeight.ExtraBold
+                            isTitle -> heavyWeightOverride ?: FontWeight.Black
+                            isArtist -> FontWeight.Bold
                             row.textSize == InfoTextSize.LARGE -> FontWeight.Bold
                             row.textSize == InfoTextSize.MEDIUM -> FontWeight.SemiBold
                             else -> FontWeight.Medium
                         }
                         val col = when {
                             isTitle -> textColor
+                            isArtist -> mutedColor
                             row.textSize == InfoTextSize.MEDIUM -> mutedColor
-                            else -> mutedColor.copy(alpha = 0.86f)
+                            else -> mutedColor.copy(alpha = 0.88f)
                         }
+                        val maxLinesForRow = if (isTitle) titleMaxLines else 1
+                        val useMarquee = maxLinesForRow == 1 && !reduceMotion
                         Text(
                             text = value,
                             style = MaterialTheme.typography.bodyLarge.copy(
-                                fontSize = row.textSize.fontSizeSp.sp,
-                                lineHeight = (row.textSize.fontSizeSp + 3f).sp,
-                                fontWeight = fontWeight
+                                fontSize = effectiveFontSp.sp,
+                                lineHeight = (effectiveFontSp * 1.15f).sp,
+                                fontWeight = fontWeight,
+                                letterSpacing = if (isTitle) (-0.4).sp else 0.sp
                             ),
                             color = col,
                             textAlign = textAlign,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = if (reduceMotion) TextOverflow.Ellipsis else TextOverflow.Clip,
-                            modifier = if (!reduceMotion) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier
+                            maxLines = maxLinesForRow,
+                            softWrap = maxLinesForRow > 1,
+                            overflow = if (useMarquee) TextOverflow.Clip else TextOverflow.Ellipsis,
+                            modifier = if (useMarquee) Modifier.basicMarquee(iterations = Int.MAX_VALUE) else Modifier
                         )
                     }
                 }

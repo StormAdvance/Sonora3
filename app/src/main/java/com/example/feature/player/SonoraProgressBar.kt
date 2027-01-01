@@ -24,6 +24,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import android.os.SystemClock
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,26 +83,40 @@ fun SonoraProgressBar(
     val clampedValue = value.coerceIn(0f, 1f)
     val latestOnValueChange by rememberUpdatedState(onValueChange)
     val latestOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
+    val latestReduceMotion by rememberUpdatedState(reduceMotion)
+    val latestClampedValue by rememberUpdatedState(clampedValue)
     val scope = rememberCoroutineScope()
 
-    var isDragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(clampedValue) }
+    var seekState by remember { mutableStateOf(SeekBarState(trackKey = trackKey)) }
     val tapAnim = remember { Animatable(clampedValue) }
     var isTapAnimating by remember { mutableStateOf(false) }
+    var tapAnimJob by remember { mutableStateOf<Job?>(null) }
 
     // Snap immediately when track changes so we never animate from old song's position.
     LaunchedEffect(trackKey) {
-        isDragging = false
+        tapAnimJob?.cancel()
+        tapAnimJob = null
         isTapAnimating = false
-        dragFraction = clampedValue
-        tapAnim.snapTo(clampedValue)
+        seekState = seekState.onTrackChanged(trackKey)
+        tapAnim.snapTo(latestClampedValue)
     }
 
-    val displayFraction = when {
-        isDragging -> dragFraction
-        isTapAnimating -> tapAnim.value
-        else -> clampedValue
+    // Reconcile pending seek hold when playback reports updated positions.
+    val nowMs = SystemClock.uptimeMillis()
+    val effectiveSeekState = seekState.reconcileWithPlayback(clampedValue, nowMs)
+    if (effectiveSeekState.pendingFraction == null && seekState.pendingFraction != null) {
+        LaunchedEffect(clampedValue, effectiveSeekState.pendingFraction) {
+            seekState = effectiveSeekState
+        }
     }
+
+    val resolvedFraction = effectiveSeekState.resolveFraction(clampedValue, nowMs)
+    val displayFraction = when {
+        effectiveSeekState.isDragging -> effectiveSeekState.dragFraction
+        isTapAnimating -> tapAnim.value
+        else -> resolvedFraction
+    }
+    val latestDisplayFraction by rememberUpdatedState(displayFraction)
 
     val waveAnimated = (style == ProgressBarStyleId.WAVY_PILL || style == ProgressBarStyleId.SQUIGGLE_GLOW) &&
         isPlaying && !reduceMotion && interactive
@@ -129,42 +145,58 @@ fun SonoraProgressBar(
             .pointerInput(Unit) {
                 detectTapGestures { offset ->
                     val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                    val startFrac = displayFraction
+                    val startFrac = latestDisplayFraction
+                    tapAnimJob?.cancel()
+                    seekState = seekState.onCommitSeek(frac, SystemClock.uptimeMillis())
                     latestOnValueChange(frac)
                     latestOnValueChangeFinished?.invoke()
-                    if (!reduceMotion) {
+                    if (!latestReduceMotion) {
                         isTapAnimating = true
-                        scope.launch {
-                            tapAnim.snapTo(startFrac)
-                            tapAnim.animateTo(
-                                targetValue = frac,
-                                animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing)
-                            )
-                            isTapAnimating = false
+                        var launchedJob: Job? = null
+                        launchedJob = scope.launch {
+                            try {
+                                tapAnim.snapTo(startFrac)
+                                tapAnim.animateTo(
+                                    targetValue = frac,
+                                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
+                                )
+                            } finally {
+                                if (tapAnimJob === launchedJob) {
+                                    isTapAnimating = false
+                                }
+                            }
                         }
+                        tapAnimJob = launchedJob
+                    } else {
+                        isTapAnimating = false
                     }
                 }
             }
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
+                        tapAnimJob?.cancel()
+                        tapAnimJob = null
                         isTapAnimating = false
-                        isDragging = true
-                        dragFraction = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        latestOnValueChange(dragFraction)
+                        val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        seekState = seekState.onDragStart(frac)
+                        latestOnValueChange(frac)
                     },
                     onDragEnd = {
-                        isDragging = false
+                        val finalFrac = seekState.dragFraction
+                        seekState = seekState.onCommitSeek(finalFrac, SystemClock.uptimeMillis())
+                        latestOnValueChange(finalFrac)
                         latestOnValueChangeFinished?.invoke()
                     },
                     onDragCancel = {
-                        isDragging = false
+                        seekState = seekState.onDragCancel()
                         latestOnValueChangeFinished?.invoke()
                     },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
-                        dragFraction = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        latestOnValueChange(dragFraction)
+                        val frac = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        seekState = seekState.onDragMove(frac)
+                        latestOnValueChange(frac)
                     }
                 )
             }
@@ -208,7 +240,7 @@ fun SonoraProgressBar(
             val trackW = trackEnd - trackStart
             val cy = h / 2f
             val thumbX = trackStart + trackW * displayFraction
-            val thumbBoost = if (isDragging) 1.25f else 1f
+            val thumbBoost = if (effectiveSeekState.isDragging) 1.25f else 1f
 
             // Highlight A-B loop segment underneath when active
             if (loopStartFraction != null && loopEndFraction != null && loopEndFraction > loopStartFraction) {

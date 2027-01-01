@@ -20,11 +20,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -101,6 +104,7 @@ import com.example.core.ui.ConfirmRemoveSongsDialog
 import com.example.core.ui.SonoraArtwork
 import com.example.core.ui.SonoraSelectionActionBar
 import com.example.core.ui.formatDuration
+import com.example.core.ui.sonoraListEdgeFade
 import kotlinx.coroutines.launch
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
@@ -145,6 +149,69 @@ fun QueueSheet(
         if (queue.isEmpty()) 0 else (currentIndex - 1).coerceIn(0, queue.lastIndex)
     }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialScrollIdx)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        QueueSheetOverlayContent(
+            queue = queue,
+            currentIndex = currentIndex,
+            canUndo = canUndo,
+            sortOption = sortOption,
+            onSortChange = onSortChange,
+            onSelectIndex = onSelectIndex,
+            onMoveItem = onMoveItem,
+            onRemoveItem = onRemoveItem,
+            onUndo = onUndo,
+            onPlayNextItems = onPlayNextItems,
+            onAddToPlaylistItems = onAddToPlaylistItems,
+            onSaveQueueAsPlaylist = onSaveQueueAsPlaylist,
+            onRemoveDuplicates = onRemoveDuplicates,
+            onClearPlayed = onClearPlayed,
+            onClearUpcoming = onClearUpcoming,
+            onReshuffleUpcoming = onReshuffleUpcoming,
+            onStopAfterSong = onStopAfterSong,
+            onLoadSimilarSuggestions = onLoadSimilarSuggestions,
+            onAddSimilarTracks = onAddSimilarTracks,
+            listState = listState,
+            showDragPill = false,
+            fillAvailableHeight = false,
+            onDismiss = onDismiss
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@Composable
+fun QueueSheetOverlayContent(
+    queue: List<QueueItem>,
+    currentIndex: Int,
+    canUndo: Boolean,
+    sortOption: ListSortOption,
+    onSortChange: (ListSortOption) -> Unit,
+    onSelectIndex: (Int) -> Unit,
+    onMoveItem: (Int, Int) -> Unit,
+    onRemoveItem: (Int) -> Unit,
+    onUndo: () -> Unit,
+    onPlayNextItems: (List<QueueItem>) -> Unit = {},
+    onAddToPlaylistItems: (List<QueueItem>) -> Unit = {},
+    onSaveQueueAsPlaylist: (List<QueueItem>) -> Unit = onAddToPlaylistItems,
+    onRemoveDuplicates: () -> Unit = {},
+    onClearPlayed: () -> Unit = {},
+    onClearUpcoming: () -> Unit = {},
+    onReshuffleUpcoming: () -> Unit = {},
+    onStopAfterSong: () -> Unit = {},
+    onLoadSimilarSuggestions: (suspend () -> List<SimilarTrackRecommendation>)? = null,
+    onAddSimilarTracks: (List<TrackEntity>, Boolean) -> Unit = { _, _ -> },
+    listState: LazyListState = rememberLazyListState(),
+    showDragPill: Boolean = true,
+    fillAvailableHeight: Boolean = true,
+    headerDragModifier: Modifier = Modifier,
+    listNestedScrollModifier: Modifier = Modifier,
+    onDismiss: () -> Unit
+) {
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -228,27 +295,39 @@ fun QueueSheet(
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = cs.surfaceContainerLow,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (fillAvailableHeight) Modifier.fillMaxSize().navigationBarsPadding() else Modifier)
+            .padding(horizontal = 16.dp)
+            .padding(bottom = if (fillAvailableHeight) 12.dp else 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // Header: title, songs left, time left, expected finish time, Undo, Lock, More
-            Row(
+        if (showDragPill) {
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .then(headerDragModifier)
+                    .padding(top = 12.dp, bottom = 4.dp),
+                contentAlignment = Alignment.Center
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 40.dp, height = 4.dp)
+                        .clip(CircleShape)
+                        .background(cs.onSurfaceVariant.copy(alpha = 0.4f))
+                )
+            }
+        }
+        // Header: title, songs left, time left, expected finish time, Undo, Lock, More
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(headerDragModifier)
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Queue",
@@ -384,11 +463,22 @@ fun QueueSheet(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 260.dp, max = 520.dp)
+                    .then(
+                        if (fillAvailableHeight) Modifier.weight(1f)
+                        else Modifier.heightIn(min = 260.dp, max = 520.dp)
+                    )
             ) {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (fillAvailableHeight) Modifier.fillMaxSize() else Modifier)
+                        .then(listNestedScrollModifier)
+                        .sonoraListEdgeFade(
+                            listState = listState,
+                            topFadeHeight = 20.dp,
+                            bottomFadeHeight = 36.dp
+                        ),
                     contentPadding = PaddingValues(top = 4.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -458,23 +548,57 @@ fun QueueSheet(
                                 else -> cs.surfaceContainerHighest
                             }
 
-                            SwipeToDismissBox(
-                                state = dismissState,
-                                enableDismissFromStartToEnd = false,
-                                enableDismissFromEndToStart = !isDraggingAny && !isSelectionMode && !queueLocked,
-                                backgroundContent = {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(rowShape)
-                                            .background(cs.errorContainer)
-                                            .padding(end = 20.dp),
-                                        contentAlignment = Alignment.CenterEnd
+                            val swipeDispatcher = com.example.core.ui.LocalSonoraSwipeDispatcher.current
+                            val useGlobalSwipe = swipeDispatcher.config.useGlobalInQueue
+                            val rowSwipeWrapper: @Composable (@Composable () -> Unit) -> Unit = { inner ->
+                                if (useGlobalSwipe) {
+                                    com.example.core.ui.SonoraSwipeRowContainer(
+                                        swipeRightAction = swipeDispatcher.config.swipeRight,
+                                        swipeLeftAction = swipeDispatcher.config.swipeLeft,
+                                        enabled = !isDraggingAny && !isSelectionMode && !queueLocked,
+                                        shape = rowShape,
+                                        onTriggerRight = {
+                                            swipeDispatcher.onExecute(
+                                                swipeDispatcher.config.swipeRight,
+                                                item.toTrackEntityPlaceholder(),
+                                                index,
+                                                null
+                                            )
+                                        },
+                                        onTriggerLeft = {
+                                            swipeDispatcher.onExecute(
+                                                swipeDispatcher.config.swipeLeft,
+                                                item.toTrackEntityPlaceholder(),
+                                                index,
+                                                null
+                                            )
+                                        }
                                     ) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "Remove", tint = cs.onErrorContainer)
+                                        inner()
+                                    }
+                                } else {
+                                    SwipeToDismissBox(
+                                        state = dismissState,
+                                        enableDismissFromStartToEnd = false,
+                                        enableDismissFromEndToStart = !isDraggingAny && !isSelectionMode && !queueLocked,
+                                        backgroundContent = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .clip(rowShape)
+                                                    .background(cs.errorContainer)
+                                                    .padding(end = 20.dp),
+                                                contentAlignment = Alignment.CenterEnd
+                                            ) {
+                                                Icon(Icons.Rounded.Close, contentDescription = "Remove", tint = cs.onErrorContainer)
+                                            }
+                                        }
+                                    ) {
+                                        inner()
                                     }
                                 }
-                            ) {
+                            }
+                            rowSwipeWrapper {
                                 Surface(
                                     shape = rowShape,
                                     color = bgColor,
@@ -802,7 +926,6 @@ fun QueueSheet(
                 removeLabel = "Remove",
                 useRootOverlay = false
             )
-        }
     }
 
     if (showConfirmRemove && selectedIds.isNotEmpty()) {

@@ -194,7 +194,7 @@ fun TagEditorAndHealthScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    "Safe editing mode: changes are stored in sonata's database with full undo history. Original audio files on disk are never overwritten.",
+                                    "Safe editing mode: changes are stored in Sonata's database with full undo history. Original audio files on disk are never overwritten.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = cs.onSecondaryContainer,
                                     modifier = Modifier.padding(14.dp)
@@ -238,17 +238,6 @@ fun TagEditorAndHealthScreen(
                                         },
                                         leadingIcon = { Icon(Icons.Rounded.AutoFixHigh, null) },
                                         label = { Text("Clean Case") },
-                                        modifier = Modifier.heightIn(min = 48.dp)
-                                    )
-                                    AssistChip(
-                                        onClick = {
-                                            title = TagTools.repairArabicMojibake(title)
-                                            artist = TagTools.repairArabicMojibake(artist)
-                                            album = TagTools.repairArabicMojibake(album)
-                                            feedback = "Applied Arabic Windows-1256 repair check"
-                                        },
-                                        leadingIcon = { Icon(Icons.Rounded.Translate, null) },
-                                        label = { Text("Fix Arabic") },
                                         modifier = Modifier.heightIn(min = 48.dp)
                                     )
                                 }

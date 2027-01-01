@@ -11,22 +11,22 @@ import org.junit.Test
 class TextNormalizerTest {
 
     @Test
-    fun `arabic normalization unifies alef ta marbuta ya and strips diacritics`() {
-        val raw = "أَمِيرَةٌ إِيمَان آدَمَ ٱلْهُدَى"
+    fun `normalization folds case, Latin accents, and whitespace`() {
+        val raw = "  Café   Résumé  NAÏVE  "
         val normalized = TextNormalizer.normalize(raw)
-        assertEquals("اميره ايمان ادم الهدي", normalized)
+        assertEquals("cafe resume naive", normalized)
     }
 
     @Test
     fun `fts query builds safe prefix token expression`() {
         val expr = TextNormalizer.toFtsQuery("Fairuz: \"Midnight\"  Oud")
-        assertEquals("fairuz* AND midnight* AND oud*", expr)
+        assertEquals("fairuz* midnight* oud*", expr)
     }
 
     @Test
     fun `fuzzyContains matches single-character typos on medium words`() {
         assertTrue(TextNormalizer.fuzzyContains("Beethoven Symphony No 9", "bethoven"))
-        assertTrue(TextNormalizer.fuzzyContains("أغنية فيروز القديمة", "امنيه"))
+        assertTrue(TextNormalizer.fuzzyContains("Nocturne Café", "cafe"))
         assertFalse(TextNormalizer.fuzzyContains("Miles Davis", "coltrane"))
     }
 

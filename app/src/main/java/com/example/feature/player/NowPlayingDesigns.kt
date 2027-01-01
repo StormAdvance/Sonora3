@@ -68,6 +68,7 @@ import androidx.compose.material.icons.rounded.StickyNote2
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.draw.blur
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -229,7 +230,8 @@ class NowPlayingStageContext(
     val durationMsProvider: (() -> Long)? = null,
     val onArtAction: (com.example.core.designsystem.AlbumArtGestureAction) -> Unit = {},
     val onSwipeNext: () -> Unit = {},
-    val onSwipePrev: () -> Unit = {}
+    val onSwipePrev: () -> Unit = {},
+    isPlaying: Boolean = false
 ) {
     var controlsEnabled by mutableStateOf(controlsEnabled)
     var bookmarkFractions by mutableStateOf(bookmarkFractions)
@@ -246,6 +248,7 @@ class NowPlayingStageContext(
     var queue by mutableStateOf(queue, referentialEqualityPolicy())
     var currentQueueIndex by mutableIntStateOf(currentQueueIndex)
     var displayAccentColor by mutableStateOf(displayAccentColor)
+    var isPlaying by mutableStateOf(isPlaying)
 }
 
 /**
@@ -473,14 +476,17 @@ private fun TappableTitleArtist(
     ) {
         Text(
             text = item.title,
-            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.headlineLarge.copy(
+                fontWeight = FontWeight.Black,
+                letterSpacing = (-0.5).sp
+            ),
             color = color,
             textAlign = textAlign,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth()
         )
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         val reduceMotion = SonoraTheme.tokens.motion.reduceMotion
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -489,7 +495,7 @@ private fun TappableTitleArtist(
         ) {
             Text(
                 text = item.artist.ifBlank { "Unknown artist" },
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = artistColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -521,13 +527,12 @@ private fun SeekBarBlock(
     displayedItem: QueueItem? = null
 ) {
     val stageCtx = LocalNowPlayingStageContext.current
-    var seeking by remember { mutableStateOf(false) }
-    var frac by remember { mutableFloatStateOf(0f) }
     val activeItem = playback.currentItem
     val activeInstanceId = activeItem?.instanceId ?: 0L
     val isShowingActiveTrack = displayedItem == null ||
         activeItem == null ||
         displayedItem.instanceId == activeItem.instanceId
+    var seekState by remember { mutableStateOf(SeekBarState(trackKey = activeInstanceId)) }
     val dur = (if (isShowingActiveTrack) {
         stageCtx.durationMsProvider?.invoke()?.takeIf { it > 0L } ?: playback.durationMs
     } else {
@@ -540,20 +545,32 @@ private fun SeekBarBlock(
     }
 
     LaunchedEffect(activeInstanceId) {
-        seeking = false
+        seekState = seekState.onTrackChanged(activeInstanceId)
     }
 
     val effectivePosMs = if (isShowingActiveTrack) livePosMs else 0L
-    val value = if (seeking) frac else (effectivePosMs.toFloat() / dur).coerceIn(0f, 1f)
+    val playbackFraction = (effectivePosMs.toFloat() / dur).coerceIn(0f, 1f)
+    val nowMs = android.os.SystemClock.uptimeMillis()
+    val reconciled = seekState.reconcileWithPlayback(playbackFraction, nowMs)
+    if (reconciled.pendingFraction == null && seekState.pendingFraction != null) {
+        LaunchedEffect(playbackFraction, reconciled.pendingFraction) {
+            seekState = reconciled
+        }
+    }
+    val displayFraction = reconciled.resolveFraction(playbackFraction, nowMs)
+    val displayedPosMs = (displayFraction * dur).toLong().coerceIn(0L, dur)
     val loopStart = if (isShowingActiveTrack) playback.loopStartMs?.let { (it.toFloat() / dur).coerceIn(0f, 1f) } else null
     val loopEnd = if (isShowingActiveTrack) playback.loopEndMs?.let { (it.toFloat() / dur).coerceIn(0f, 1f) } else null
     Column(modifier = modifier.fillMaxWidth()) {
         SonoraProgressBar(
-            value = value,
-            onValueChange = { seeking = true; frac = it },
+            value = displayFraction,
+            onValueChange = { nextFrac ->
+                seekState = seekState.onDragMove(nextFrac)
+            },
             onValueChangeFinished = {
-                val targetMs = (frac * dur).toLong().coerceIn(0L, dur)
-                seeking = false
+                val targetFrac = seekState.dragFraction.coerceIn(0f, 1f)
+                val targetMs = (targetFrac * dur).toLong().coerceIn(0L, dur)
+                seekState = seekState.onCommitSeek(targetFrac, android.os.SystemClock.uptimeMillis())
                 onSeekTo(targetMs)
             },
             activeColor = activeColor,
@@ -567,7 +584,7 @@ private fun SeekBarBlock(
             trackKey = activeInstanceId
         )
         Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(formatDuration(if (seeking) (frac * dur).toLong() else effectivePosMs), style = MaterialTheme.typography.bodySmall.copy(fontFamily = SonoraMonoFont), color = tint)
+            Text(formatDuration(displayedPosMs), style = MaterialTheme.typography.bodySmall.copy(fontFamily = SonoraMonoFont), color = tint)
             if (isShowingActiveTrack && playback.isAbLoopActive) {
                 Text("A-B LOOP", style = MaterialTheme.typography.labelSmall, color = activeColor)
             }
@@ -791,8 +808,40 @@ private fun QueueCoverPager(
     val queue = stageCtx.queue
     val targetIndex = stageCtx.currentQueueIndex
     val configuredTransition = SonoraTheme.tokens.themeConfig.trackTransition
+    val themeConfig = SonoraTheme.tokens.themeConfig
     val motionTokens = SonoraTheme.tokens.motion
     val reduceMotion = motionTokens.reduceMotion
+    val reactiveEnergy = remember { mutableFloatStateOf(0f) }
+    val reactiveActive = themeConfig.artReactiveEnabled &&
+        stageCtx.isPlaying &&
+        !reduceMotion &&
+        !com.example.core.audio.dsp.SonoraDspRuntime.bitPerfectBypassActive
+    androidx.compose.runtime.DisposableEffect(reactiveActive) {
+        if (reactiveActive) com.example.core.audio.dsp.SonoraAudioMeter.artworkReactiveActive = true
+        onDispose {
+            if (reactiveActive) com.example.core.audio.dsp.SonoraAudioMeter.artworkReactiveActive = false
+        }
+    }
+    LaunchedEffect(reactiveActive, themeConfig.artReactiveBassBalance, themeConfig.artReactiveIntensity) {
+        if (!reactiveActive) {
+            reactiveEnergy.floatValue = 0f
+            return@LaunchedEffect
+        }
+        val bassW = themeConfig.artReactiveBassBalance.coerceIn(0f, 1f)
+        while (true) {
+            androidx.compose.runtime.withFrameNanos {
+                val bypassed = com.example.core.audio.dsp.SonoraDspRuntime.bitPerfectBypassActive
+                if (bypassed) {
+                    reactiveEnergy.floatValue = 0f
+                } else {
+                    val bass = com.example.core.audio.dsp.SonoraAudioMeter.bassLevel
+                    val rms = com.example.core.audio.dsp.SonoraAudioMeter.rmsLevel
+                    reactiveEnergy.floatValue = (bass * bassW + rms * (1f - bassW)).coerceIn(0f, 1f)
+                }
+            }
+        }
+    }
+    val reactiveScaleAmp = 0.055f * themeConfig.artReactiveIntensity.coerceIn(0f, 1f)
 
     if (queue.isEmpty()) {
         val coverMod = if (sizeDp != null) Modifier.size(sizeDp.dp) else Modifier.fillMaxSize()
@@ -809,7 +858,7 @@ private fun QueueCoverPager(
                 rippleCounter = stageCtx.rippleCounter,
                 enableHorizontalSwipe = false,
                 modifier = coverMod.graphicsLayer {
-                    val s = stageCtx.coverEntranceScaleProvider()
+                    val s = stageCtx.coverEntranceScaleProvider() * (1f + reactiveEnergy.floatValue * reactiveScaleAmp)
                     scaleX = s
                     scaleY = s
                     alpha = 1f
@@ -968,7 +1017,8 @@ private fun QueueCoverPager(
                             isCurrent -> direction * (progress.value - 1f)
                             else -> direction * progress.value
                         }.coerceIn(-1f, 1f)
-                        val entranceScale = stageCtx.coverEntranceScaleProvider()
+                        val pulse = if (isCurrent && reactiveActive) 1f + reactiveEnergy.floatValue * reactiveScaleAmp else 1f
+                        val entranceScale = stageCtx.coverEntranceScaleProvider() * pulse
                         if (reduceMotion) {
                             translationX = 0f
                             translationY = 0f
@@ -1327,6 +1377,10 @@ private fun ExpressiveTitleBlock(
         onOpenGenre = cb.onOpenGenre,
         textColor = colors.onBg,
         mutedColor = colors.onBgMuted,
+        titleScaleFactor = 1.15f,
+        artistScaleFactor = 1.08f,
+        heavyWeightOverride = FontWeight.Black,
+        titleMaxLines = 2,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 22.dp)
@@ -2218,56 +2272,184 @@ private fun CardStackDesign(playback: PlaybackUiState, item: QueueItem, fwd: Boo
     }
 }
 
-// 7. Big typography (cover art at least 70% of available width, capped by height)
+// 7. Big typography — poster-scale editorial hero title, secondary artist, dimmed artwork backdrop
 @Composable
 private fun BigTypographyDesign(playback: PlaybackUiState, item: QueueItem, fwd: Boolean, meta: NowPlayingMetaPreview, hasLyrics: Boolean, cb: NowPlayingCallbacks, modifier: Modifier) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 22.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        TopHeader("Big typography", item, cb)
-        BoxWithConstraints(
+    val cs = MaterialTheme.colorScheme
+    val isDark = SonoraTheme.tokens.isDark
+    val btStage = LocalNowPlayingStageContext.current
+    val infoConfig = com.example.core.library.sorting.LocalNowPlayingInfoConfig.current
+    val visibleInfoFields = remember(infoConfig) {
+        infoConfig.visibleRowsFor(NowPlayingDesignId.BIG_TYPOGRAPHY.id).map { it.field }.toSet()
+    }
+    val showTitle = com.example.core.library.sorting.SongMetadataField.TITLE in visibleInfoFields || visibleInfoFields.isEmpty()
+    val showArtist = com.example.core.library.sorting.SongMetadataField.ARTIST in visibleInfoFields
+    val backdropScrimTop = if (isDark) Color.Black.copy(alpha = 0.56f) else cs.background.copy(alpha = 0.72f)
+    val backdropScrimBottom = if (isDark) Color.Black.copy(alpha = 0.88f) else cs.background.copy(alpha = 0.94f)
+    val heroTextColor = if (isDark) Color.White else cs.onBackground
+    val secondaryTextColor = if (isDark) Color.White.copy(alpha = 0.76f) else cs.onBackground.copy(alpha = 0.72f)
+
+    Box(modifier = modifier.fillMaxSize()) {
+        // Dimmed full-bleed artwork backdrop
+        SonoraArtwork(
+            contentUri = item.contentUri,
+            filePath = item.filePath,
+            albumId = item.albumId,
+            contentDescription = null,
+            songId = item.trackId,
+            lastModifiedMs = item.lastModifiedMs,
+            sizeBytes = item.sizeBytes,
+            shape = RoundedCornerShape(0.dp),
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(vertical = 8.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            val artSize = minOf(maxWidth * 0.78f, maxHeight * 0.94f).coerceAtLeast(140.dp)
-            ArtStage(
-                item,
-                fwd,
-                sizeDp = artSize.value.toInt(),
-                shape = RoundedCornerShape(26.dp)
-            )
-        }
+                .fillMaxSize()
+                .blur(28.dp)
+                .graphicsLayer { alpha = if (isDark) 0.52f else 0.34f }
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(backdropScrimTop, backdropScrimBottom)
+                    )
+                )
+        )
+
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.Start
         ) {
-            val btStage = LocalNowPlayingStageContext.current
-            NowPlayingInfoBlock(
-                item = item,
-                meta = meta,
-                cb = cb,
-                designId = NowPlayingDesignId.BIG_TYPOGRAPHY.id,
-                personalState = btStage.personalState,
-                genre = btStage.genre,
-                composer = btStage.composer,
-                albumArtist = btStage.albumArtist,
-                trackNumber = btStage.trackNumber,
-                discNumber = btStage.discNumber,
-                onSetRatingHalfStars = cb.onSetRatingHalfStars,
-                onOpenGenre = cb.onOpenGenre,
-                overrideAlignment = com.example.core.library.sorting.InfoAlignment.START
-            )
-            SeekBarBlock(playback, cb.onSeekTo, displayedItem = item)
-            TransportControls(playback, cb, widePlayPill = false)
-            UtilityActionStrip(playback, cb, hasLyrics)
+            TopHeader("Big typography", item, cb)
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Compact artwork chip paired with album/context hint
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(modifier = Modifier.size(72.dp)) {
+                    ArtStage(
+                        item,
+                        fwd,
+                        sizeDp = 72,
+                        shape = RoundedCornerShape(18.dp)
+                    )
+                }
+                if (item.album.isNotBlank()) {
+                    Text(
+                        text = item.album.uppercase(),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.4.sp
+                        ),
+                        color = secondaryTextColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(enabled = btStage.controlsEnabled) { cb.onOpenAlbum(item.album) }
+                    )
+                }
+            }
+
+            // Poster-scale hero title & large secondary artist
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(vertical = 18.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                val titleText = item.title.ifBlank { "Untitled" }
+                val charCount = titleText.length
+                val baseTitleSp = when {
+                    charCount <= 12 -> 60f
+                    charCount <= 22 -> 50f
+                    charCount <= 36 -> 42f
+                    charCount <= 55 -> 36f
+                    else -> 31f
+                }
+                val widthFactor = (maxWidth.value / 360f).coerceIn(0.76f, 1.18f)
+                val heightFactor = (maxHeight.value / 280f).coerceIn(0.72f, 1.12f)
+                val heroSp = (baseTitleSp * minOf(widthFactor, heightFactor)).coerceIn(26f, 64f)
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
+                ) {
+                    if (showTitle) {
+                        Text(
+                            text = titleText,
+                            style = MaterialTheme.typography.displayLarge.copy(
+                                fontSize = heroSp.sp,
+                                lineHeight = (heroSp * 0.98f).sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = (-1.2).sp
+                            ),
+                            color = heroTextColor,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (showArtist) {
+                        Text(
+                            text = item.artist.ifBlank { "Unknown artist" },
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.3).sp
+                            ),
+                            color = secondaryTextColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable(enabled = btStage.controlsEnabled && item.artist.isNotBlank()) {
+                                cb.onOpenArtist(item.artist)
+                            }
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Keep all other user-configured info fields (album, rating, tags, moods, notes, etc.)
+                NowPlayingInfoBlock(
+                    item = item,
+                    meta = meta,
+                    cb = cb,
+                    designId = NowPlayingDesignId.BIG_TYPOGRAPHY.id,
+                    personalState = btStage.personalState,
+                    genre = btStage.genre,
+                    composer = btStage.composer,
+                    albumArtist = btStage.albumArtist,
+                    trackNumber = btStage.trackNumber,
+                    discNumber = btStage.discNumber,
+                    onSetRatingHalfStars = cb.onSetRatingHalfStars,
+                    onOpenGenre = cb.onOpenGenre,
+                    textColor = heroTextColor,
+                    mutedColor = secondaryTextColor,
+                    overrideAlignment = com.example.core.library.sorting.InfoAlignment.START,
+                    suppressTitleAndArtist = true
+                )
+                SeekBarBlock(
+                    playback = playback,
+                    onSeekTo = cb.onSeekTo,
+                    tint = secondaryTextColor,
+                    activeColor = heroTextColor,
+                    inactiveColor = heroTextColor.copy(alpha = 0.24f),
+                    displayedItem = item
+                )
+                TransportControls(playback, cb, widePlayPill = false)
+                UtilityActionStrip(playback, cb, hasLyrics)
+            }
         }
     }
 }

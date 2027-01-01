@@ -522,7 +522,9 @@ class SonoraCompanionHub(
             initialImportCutoffSec = s.initialImportCutoffSec,
             mixReshuffleSeed = s.mixReshuffleSeed,
             mixReshuffleEpochDay = s.mixReshuffleEpochDay,
-            hiddenTrackFingerprints = s.hiddenTrackFingerprints
+            hiddenTrackFingerprints = s.hiddenTrackFingerprints,
+            scanFilterConfigJson = s.scanSettings.scanFilterConfig.toJson(),
+            swipeActionsConfigJson = s.swipeActions.toJson()
         )
         return BackupManager.exportJson(database, theme, backupSettings)
     }
@@ -548,7 +550,9 @@ class SonoraCompanionHub(
                         initialImportCutoffSec = s.initialImportCutoffSec,
                         mixReshuffleSeed = s.mixReshuffleSeed,
                         mixReshuffleEpochDay = s.mixReshuffleEpochDay,
-                        hiddenTrackFingerprints = s.hiddenTrackFingerprints
+                        hiddenTrackFingerprints = s.hiddenTrackFingerprints,
+                        scanFilterConfigJson = s.scanFilterConfigJson,
+                        swipeActionsConfigJson = s.swipeActionsConfigJson
                     )
                 }
                 onDone(true)

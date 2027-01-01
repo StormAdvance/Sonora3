@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
@@ -117,18 +118,21 @@ import com.example.core.library.tags.MultiValueSplitter
 import com.example.core.ui.AddToPlaylistSheet
 import com.example.core.ui.ArtworkDiskCache
 import com.example.core.ui.InlineListSearchBar
-import com.example.core.ui.ListResumeChip
 import com.example.core.ui.LocalArtworkCacheMap
+import com.example.core.ui.LocalSonoraSongActions
+import com.example.core.ui.SongActionRequest
 import com.example.core.ui.SonoraArtwork
 import com.example.core.ui.SonoraBatchRateDialog
 import com.example.core.ui.SonoraListFab
 import com.example.core.ui.SonoraSelectionActionBar
 import com.example.core.ui.SonoraSelectionInfoDialog
 import com.example.core.ui.SonoraSortPill
+import com.example.core.ui.SonoraTrackRow
 import com.example.core.ui.formatDuration
 import com.example.core.ui.pickWeightedSurpriseIndex
 import com.example.core.ui.rememberFabVisibleOnScroll
 import com.example.core.ui.shareTracks
+import com.example.core.ui.sonoraListEdgeFade
 import kotlinx.coroutines.launch
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
@@ -613,6 +617,11 @@ fun EntityDetailScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
+                .sonoraListEdgeFade(
+                    listState = listState,
+                    topFadeHeight = 0.dp,
+                    bottomFadeHeight = (bottomPadding * 0.6f).coerceIn(56.dp, 120.dp)
+                )
                 .testTag("entity_detail_list"),
             contentPadding = PaddingValues(bottom = bottomPadding)
         ) {
@@ -697,6 +706,44 @@ fun EntityDetailScreen(
                                 contentDescription = if (isEntityFavorited) "Remove from favorites" else "Add to favorites",
                                 tint = favFg,
                                 modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    val canvasActions = com.example.core.ui.LocalSonoraCanvasActions.current
+                    Surface(
+                        shape = CircleShape,
+                        color = cs.surfaceContainerHigh,
+                        onClick = {
+                            val type = when (target.kind) {
+                                EntityKind.ALBUM -> com.example.core.library.data.db.CanvasItemType.ALBUM
+                                EntityKind.ARTIST -> com.example.core.library.data.db.CanvasItemType.ARTIST
+                                EntityKind.GENRE -> com.example.core.library.data.db.CanvasItemType.GENRE
+                                EntityKind.FOLDER -> com.example.core.library.data.db.CanvasItemType.FOLDER
+                                else -> com.example.core.library.data.db.CanvasItemType.ARTIST
+                            }
+                            val firstTrack = sortedTracks.firstOrNull()
+                            canvasActions.addItem(
+                                com.example.core.ui.CanvasAddRequest(
+                                    type = type,
+                                    stableRef = target.name,
+                                    title = displayTitle,
+                                    subtitle = subtitleText,
+                                    artUri = firstTrack?.contentUri,
+                                    artFilePath = firstTrack?.filePath,
+                                    artAlbumId = firstTrack?.albumId
+                                )
+                            )
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("entity_add_canvas_btn")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = androidx.compose.material.icons.Icons.Rounded.DashboardCustomize,
+                                contentDescription = "Add to Freestyle Canvas",
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }
@@ -918,20 +965,6 @@ fun EntityDetailScreen(
                                     )
                                 }
                             }
-                            listMemory?.let { mem ->
-                                val memTrack = matchedTracks.firstOrNull { it.fingerprint == mem.songFingerprint }
-                                if (memTrack != null) {
-                                    ListResumeChip(
-                                        memory = mem,
-                                        trackTitle = memTrack.title,
-                                        onResume = {
-                                            val idx = sortedTracks.indexOfFirst { it.fingerprint == mem.songFingerprint }
-                                            if (idx >= 0) playWithCtx(sortedTracks, idx, mem.positionMs)
-                                        },
-                                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
                             if (inlineSearchOpen) {
                                 InlineListSearchBar(
                                     query = inlineSearchQuery,
@@ -1008,118 +1041,108 @@ fun EntityDetailScreen(
                         }
                     }
 
+                    val songActions = LocalSonoraSongActions.current
                     if (canReorder) {
                         ReorderableItem(reorderState, key = "ent_tr_${track.id}") { isDragging ->
-                            Surface(
-                                shape = if (isLast) RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp) else RectangleShape,
-                                color = if (isDragging) cs.primaryContainer else cs.surfaceContainerLow,
+                            SonoraTrackRow(
+                                track = track,
+                                index = idx,
+                                count = displayedTracks.size,
+                                isPlaying = isDragging || track.id == currentTrackId,
+                                isFavorite = isFav,
+                                trackNumber = metaTrackNumber,
+                                showDurationTrailing = true,
+                                artCacheOnly = true,
+                                enableSwipe = false,
                                 onClick = { playWithCtx(displayedTracks, idx, 0L) },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(64.dp)
-                                            .padding(start = 6.dp, end = 20.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                leadingSlot = {
+                                    IconButton(
+                                        onClick = {},
+                                        modifier = Modifier.draggableHandle(
+                                            onDragStarted = {
+                                                isDraggingTrack = true
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            },
+                                            onDragStopped = {
+                                                isDraggingTrack = false
+                                                onSaveCustomOrder?.invoke(
+                                                    entityListKey,
+                                                    localReorderTracks.map { it.fingerprint }
+                                                )
+                                            }
+                                        )
                                     ) {
-                                        IconButton(
-                                            onClick = {},
-                                            modifier = Modifier.draggableHandle(
-                                                onDragStarted = {
-                                                    isDraggingTrack = true
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                },
-                                                onDragStopped = {
-                                                    isDraggingTrack = false
-                                                    onSaveCustomOrder?.invoke(
-                                                        entityListKey,
-                                                        localReorderTracks.map { it.fingerprint }
-                                                    )
-                                                }
-                                            )
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.DragHandle,
-                                                contentDescription = "Reorder ${track.title}",
-                                                tint = if (isDragging) cs.onPrimaryContainer else cs.onSurfaceVariant
-                                            )
-                                        }
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = track.title.ifBlank { track.displayName },
-                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                color = if (isDragging) cs.onPrimaryContainer else cs.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = track.artist.ifBlank { "Unknown artist" },
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = if (isDragging) cs.onPrimaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        Text(
-                                            text = formatDuration(track.durationMs),
-                                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = SonoraMonoFont),
-                                            color = if (isDragging) cs.onPrimaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant
+                                        Icon(
+                                            imageVector = Icons.Rounded.DragHandle,
+                                            contentDescription = "Reorder ${track.title}",
+                                            tint = if (isDragging) cs.onPrimaryContainer else cs.onSurfaceVariant
                                         )
                                     }
-                                    if (!isLast) {
-                                        HorizontalDivider(
-                                            color = cs.outlineVariant.copy(alpha = 0.25f),
-                                            modifier = Modifier.padding(start = 60.dp, end = 24.dp)
-                                        )
-                                    } else {
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                    }
-                                }
-                            }
+                                },
+                                trailingSlot = {
+                                    Text(
+                                        text = formatDuration(track.durationMs),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = SonoraMonoFont),
+                                        color = if (isDragging) cs.onPrimaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant,
+                                        modifier = Modifier.padding(end = 10.dp)
+                                    )
+                                },
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                                rowTestTag = "entity_track_row_${track.id}"
+                            )
                         }
                     } else {
-                        Surface(
-                            shape = if (isLast) RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp) else RectangleShape,
-                            color = if (isSelected) cs.secondaryContainer else cs.surfaceContainerLow,
-                            modifier = Modifier.fillMaxWidth()
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(cs.surfaceContainerLow)
+                                .padding(horizontal = 12.dp, vertical = 2.dp)
                         ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                EntitySongRow(
-                                    track = track,
-                                    trackNumber = metaTrackNumber,
-                                    contextList = displayedTracks,
-                                    indexInContext = idx,
-                                    isPlaying = track.id == currentTrackId,
-                                    isSelected = isSelected,
-                                    isFavorite = isFav,
-                                    isSelectionMode = isSelectionMode,
-                                    onClick = {
-                                        if (isSelectionMode) {
-                                            selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
-                                        } else {
-                                            playWithCtx(displayedTracks, idx, 0L)
-                                        }
-                                    },
-                                    onLongClick = {
+                            SonoraTrackRow(
+                                track = track,
+                                index = idx,
+                                count = displayedTracks.size,
+                                isPlaying = track.id == currentTrackId,
+                                isSelected = isSelected,
+                                isFavorite = isFav,
+                                isSelectionMode = isSelectionMode,
+                                trackNumber = metaTrackNumber,
+                                showDurationTrailing = true,
+                                artCacheOnly = true,
+                                swipeContextList = displayedTracks,
+                                onClick = {
+                                    if (isSelectionMode) {
                                         selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
-                                    },
-                                    onPlayNext = onPlayNext?.let { fn -> { fn(track) } },
-                                    onAddToQueue = onAddToQueue?.let { fn -> { fn(track) } },
-                                    onToggleFavorite = onToggleFavorite?.let { fn -> { fn(track) } },
-                                    onEditTags = onOpenTagEditor?.let { fn -> { fn(listOf(track)) } }
-                                )
-                                if (!isLast) {
-                                    HorizontalDivider(
-                                        color = cs.outlineVariant.copy(alpha = 0.25f),
-                                        modifier = Modifier.padding(start = 76.dp, end = 24.dp)
+                                    } else {
+                                        playWithCtx(displayedTracks, idx, 0L)
+                                    }
+                                },
+                                onLongClick = {
+                                    selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
+                                },
+                                onPlayNext = onPlayNext?.let { fn -> { fn(track) } },
+                                onAddToQueue = onAddToQueue?.let { fn -> { fn(track) } },
+                                onToggleFavorite = onToggleFavorite?.let { fn -> { fn(track) } },
+                                onEditTags = onOpenTagEditor?.let { fn -> { fn(listOf(track)) } },
+                                onOpenActions = {
+                                    songActions.open(
+                                        SongActionRequest(
+                                            track = track,
+                                            contextList = displayedTracks,
+                                            indexInContext = idx
+                                        )
                                     )
-                                } else {
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                }
-                            }
+                                },
+                                rowTestTag = "entity_track_row_${track.id}",
+                                menuTestTag = "entity_track_menu_${track.id}"
+                            )
+                        }
+                        if (isLast) {
+                            Surface(
+                                shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp),
+                                color = cs.surfaceContainerLow,
+                                modifier = Modifier.fillMaxWidth().height(12.dp)
+                            ) {}
                         }
                     }
                 }
@@ -1257,6 +1280,25 @@ fun EntityDetailScreen(
             },
             onAddToPlaylist = if (onAddTracksToPlaylist != null || onCreatePlaylistAndAdd != null) {
                 { showAddToPlaylist = true }
+            } else null,
+            onAddToCanvas = if (selectedTracks.isNotEmpty()) {
+                val canvasActions = com.example.core.ui.LocalSonoraCanvasActions.current
+                {
+                    canvasActions.addItems(
+                        selectedTracks.map { t ->
+                            com.example.core.ui.CanvasAddRequest(
+                                type = com.example.core.library.data.db.CanvasItemType.SONG,
+                                stableRef = t.fingerprint,
+                                title = t.title.ifBlank { t.displayName },
+                                subtitle = t.artist.ifBlank { "Unknown artist" },
+                                artUri = t.contentUri,
+                                artFilePath = t.filePath,
+                                artAlbumId = t.albumId
+                            )
+                        }
+                    )
+                    selectedIds = emptySet()
+                }
             } else null,
             onToggleFavorite = onToggleFavoriteBatch?.let { fn ->
                 {
@@ -1528,159 +1570,4 @@ private fun PressScaleArtistCircle(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun EntitySongRow(
-    track: TrackEntity,
-    trackNumber: Int?,
-    contextList: List<TrackEntity>,
-    indexInContext: Int,
-    isPlaying: Boolean,
-    isSelected: Boolean,
-    isFavorite: Boolean,
-    isSelectionMode: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    onPlayNext: (() -> Unit)?,
-    onAddToQueue: (() -> Unit)?,
-    onToggleFavorite: (() -> Unit)?,
-    onEditTags: (() -> Unit)?
-) {
-    val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
-    val artShapes = SonoraTheme.tokens.themeConfig.shapes
-    val artChoice = remember(artShapes) { artShapes.resolved().listArt }
-    val thumbShape = remember(artChoice) { com.example.core.designsystem.SonoraExpressiveShapes.shapeFor(artChoice) }
-    val (safeX, safeY) = remember(artChoice) { com.example.core.designsystem.trackBadgeSafeInsetFraction(artChoice) }
-    val badgeLabel = remember(trackNumber) { com.example.core.designsystem.formatTrackNumberBadge(trackNumber) }
-    val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
-    val thumbSize = (48f * fontScale.coerceIn(0.9f, 1.25f)).dp
-    val songActions = com.example.core.ui.LocalSonoraSongActions.current
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onLongClick()
-                }
-            )
-            .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
-            .testTag("entity_track_row_${track.id}"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Cached song thumbnail clipped to the user's chosen art shape with optional shape-safe track bubble.
-        Box(
-            modifier = Modifier
-                .size(thumbSize)
-                .clip(thumbShape)
-        ) {
-            SonoraArtwork(
-                contentUri = track.contentUri,
-                filePath = track.filePath,
-                albumId = track.albumId,
-                contentDescription = track.title,
-                shape = thumbShape,
-                songId = track.id,
-                lastModifiedMs = track.lastModifiedMs,
-                sizeBytes = track.sizeBytes,
-                maxDecodePx = ArtworkDiskCache.THUMB_MAX_PX,
-                cacheOnly = true,
-                iconSize = 20.dp,
-                modifier = Modifier.fillMaxSize()
-            )
-            if (badgeLabel != null && !isSelected) {
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                    val padStart = maxWidth * safeX
-                    val padTop = maxHeight * safeY
-                    Surface(
-                        shape = androidx.compose.foundation.shape.CircleShape,
-                        color = if (isPlaying) cs.primary else cs.inverseSurface.copy(alpha = 0.88f),
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(start = padStart, top = padTop)
-                            .testTag("track_number_bubble_${track.id}")
-                    ) {
-                        Text(
-                            text = badgeLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = SonoraMonoFont,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = MaterialTheme.typography.labelSmall.fontSize * 0.82f,
-                                lineHeight = MaterialTheme.typography.labelSmall.lineHeight * 0.82f
-                            ),
-                            color = if (isPlaying) cs.onPrimary else cs.inverseOnSurface,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                        )
-                    }
-                }
-            }
-            if (isSelected) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(thumbShape)
-                        .background(cs.primary.copy(alpha = 0.78f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = cs.onPrimary, modifier = Modifier.size(22.dp))
-                }
-            }
-        }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(1.dp)
-        ) {
-            Text(
-                text = track.title.ifBlank { track.displayName },
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = if (isPlaying) FontWeight.Bold else FontWeight.SemiBold
-                ),
-                color = if (isPlaying) cs.primary else cs.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = track.artist.ifBlank { "Unknown artist" },
-                style = MaterialTheme.typography.bodySmall,
-                color = cs.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
-        Text(
-            text = formatDuration(track.durationMs),
-            style = MaterialTheme.typography.labelMedium.copy(fontFamily = SonoraMonoFont),
-            color = cs.onSurfaceVariant,
-            maxLines = 1
-        )
-
-        if (!isSelectionMode) {
-            IconButton(
-                onClick = {
-                    songActions.open(
-                        com.example.core.ui.SongActionRequest(
-                            track = track,
-                            contextList = contextList,
-                            indexInContext = indexInContext
-                        )
-                    )
-                },
-                modifier = Modifier.testTag("entity_track_menu_${track.id}")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = "Track options",
-                    tint = cs.onSurfaceVariant
-                )
-            }
-        }
-    }
-}

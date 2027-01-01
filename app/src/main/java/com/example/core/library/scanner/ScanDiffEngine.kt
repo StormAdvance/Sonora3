@@ -78,13 +78,9 @@ object ScanDiffEngine {
             return FilterOutcome.SKIPPED_THRESHOLD
         }
 
-        // 4. Short clips & file size thresholds
-        if (settings.hideShortClips) {
-            val minDurMs = settings.minDurationSeconds * 1000L
-            val minBytes = settings.minFileSizeKb * 1024L
-            if (record.durationMs < minDurMs || record.sizeBytes < minBytes) {
-                return FilterOutcome.SKIPPED_THRESHOLD
-            }
+        // 4. Independent min/max duration & size scan filters (never deletes user data)
+        if (!settings.scanFilterConfig.matches(record.durationMs, record.sizeBytes)) {
+            return FilterOutcome.SKIPPED_THRESHOLD
         }
 
         return FilterOutcome.INCLUDED

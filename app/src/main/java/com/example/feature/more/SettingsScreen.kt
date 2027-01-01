@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,15 +25,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BlurOn
@@ -53,6 +58,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TouchApp
@@ -60,11 +66,13 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -154,7 +162,7 @@ private val SETTINGS_SEARCH_INDEX = listOf(
     SettingsSearchEntry("Corner light glow", "bulb light glow intensity size breathing night appearance", SettingsCategory.APPEARANCE, "corner_glow"),
     SettingsSearchEntry("Glass & blur", "frosted liquid radius style appearance", SettingsCategory.APPEARANCE, "glass"),
     SettingsSearchEntry("Colors, backgrounds & transitions", "palette vibrant expressive motion appearance", SettingsCategory.APPEARANCE, "colors"),
-    SettingsSearchEntry("Fonts", "typeface collection arabic cairo appearance", SettingsCategory.APPEARANCE, "fonts"),
+    SettingsSearchEntry("Fonts", "typeface collection typography appearance", SettingsCategory.APPEARANCE, "fonts"),
     SettingsSearchEntry("Element shapes", "cookie circle squircle preset appearance", SettingsCategory.APPEARANCE, "shapes"),
     SettingsSearchEntry("Ambient effects", "particles density speed appearance", SettingsCategory.APPEARANCE, "ambient"),
     SettingsSearchEntry("List action button (FAB)", "floating button shuffle play all side", SettingsCategory.APPEARANCE, "fab"),
@@ -173,6 +181,9 @@ private val SETTINGS_SEARCH_INDEX = listOf(
     SettingsSearchEntry("Hide short clips", "minimum duration seconds filter", SettingsCategory.LIBRARY, "filters"),
     SettingsSearchEntry("Hidden songs", "restore unhide library", SettingsCategory.LIBRARY, "hidden_songs"),
     SettingsSearchEntry("Rescan library", "refresh check storage added removed", SettingsCategory.LIBRARY, "rescan"),
+    SettingsSearchEntry("Reindex library", "full rebuild metadata tags cache", SettingsCategory.LIBRARY, "reindex"),
+    SettingsSearchEntry("Ignore shorter longer smaller larger", "scan filter duration size kb mb", SettingsCategory.LIBRARY, "scan_filters"),
+    SettingsSearchEntry("Swipe actions", "swipe left right song card queue favorite", SettingsCategory.LIBRARY, "swipe_actions"),
     SettingsSearchEntry("Library health & duplicates", "compare duplicate copies tags", SettingsCategory.LIBRARY, "duplicates"),
     SettingsSearchEntry("Gapless playback", "seamless transition album tracks", SettingsCategory.PLAYBACK, "playback_toggles"),
     SettingsSearchEntry("Resume queue on restart", "restore last track position", SettingsCategory.PLAYBACK, "playback_toggles"),
@@ -188,7 +199,7 @@ private val SETTINGS_SEARCH_INDEX = listOf(
     SettingsSearchEntry("Restore from backup", "import json tags moods ratings", SettingsCategory.BACKUP_DATA, "restore_backup"),
     SettingsSearchEntry("Listening stats & backup", "recap cards heatmaps export", SettingsCategory.BACKUP_DATA, "stats_backup"),
     SettingsSearchEntry("Replay app tour", "onboarding walkthrough guide", SettingsCategory.ABOUT, "tour"),
-    SettingsSearchEntry("About sonata", "version crash report offline", SettingsCategory.ABOUT, "about")
+    SettingsSearchEntry("About Sonata", "version crash report offline", SettingsCategory.ABOUT, "about")
 )
 
 /**
@@ -238,7 +249,19 @@ fun SettingsScreen(
     onSetGlowSize: (Float) -> Unit = {},
     onSetGlowBreathing: (Boolean) -> Unit = {},
     onSetGlowWarmNightLight: (Boolean) -> Unit = {},
-    onUnhideAllTracks: () -> Unit = {}
+    onUnhideAllTracks: () -> Unit = {},
+    onReindexLibrary: () -> Unit = {},
+    onSetScanFilterConfig: (com.example.core.library.data.prefs.ScanFilterConfig) -> Unit = {},
+    onUpdateSwipeActions: ((com.example.core.library.data.prefs.SwipeActionsConfig) -> com.example.core.library.data.prefs.SwipeActionsConfig) -> Unit = {},
+    initialCategoryId: String? = null,
+    onSelectBackupFolderPath: (String) -> Unit = {},
+    onSetAutoBackupSchedule: (Int, com.example.core.companion.BackupScheduleUnit) -> Unit = { _, _ -> },
+    onSetAutoBackupKeepCount: (Int) -> Unit = {},
+    onSetAutoBackupCategories: (Set<com.example.core.companion.BackupCategory>) -> Unit = {},
+    onCreateZipBackupNow: (Set<com.example.core.companion.BackupCategory>) -> Unit = {},
+    onPreviewBackupUri: (Uri, (com.example.core.companion.BackupZipPreview?, java.io.File?) -> Unit) -> Unit = { _, cb -> cb(null, null) },
+    onPreviewLatestBackup: ((com.example.core.companion.BackupZipPreview?, java.io.File?) -> Unit) -> Unit = { cb -> cb(null, null) },
+    onConfirmRestoreBackupFile: (java.io.File, Set<com.example.core.companion.BackupCategory>, com.example.core.companion.BackupRestoreMode, () -> Unit) -> Unit = { _, _, _, done -> done() }
 ) {
     // Rotation-safe back stack: ["root"] or ["root", "appearance"], etc.
     var pageStack by rememberSaveable(
@@ -246,7 +269,11 @@ fun SettingsScreen(
             save = { it },
             restore = { saved -> if (saved.isEmpty()) listOf("root") else saved }
         )
-    ) { mutableStateOf(listOf("root")) }
+    ) {
+        mutableStateOf(
+            if (initialCategoryId != null) listOf("root", initialCategoryId) else listOf("root")
+        )
+    }
 
     val currentPageId = pageStack.lastOrNull() ?: "root"
     val currentCategory = SettingsCategory.fromId(currentPageId)
@@ -425,6 +452,9 @@ fun SettingsScreen(
                         onSetHideShortClips = onSetHideShortClips,
                         onUnhideAllTracks = onUnhideAllTracks,
                         onRescanLibrary = onRescanLibrary,
+                        onReindexLibrary = onReindexLibrary,
+                        onSetScanFilterConfig = onSetScanFilterConfig,
+                        onUpdateSwipeActions = onUpdateSwipeActions,
                         onOpenDuplicates = onOpenDuplicates
                     )
 
@@ -448,18 +478,20 @@ fun SettingsScreen(
                         listState = listState
                     )
 
-                    SettingsCategory.BACKUP_DATA -> BackupDataSettingsPage(
+                    SettingsCategory.BACKUP_DATA -> BackupCenterPage(
                         listState = listState,
                         settings = settings,
-                        backupStatusMessage = backupStatusMessage,
-                        onPickFolder = { backupFolderLauncher.launch(null) },
+                        statusMessage = backupStatusMessage,
+                        onSelectBackupFolderPath = onSelectBackupFolderPath,
                         onSetAutoBackupEnabled = onSetAutoBackupEnabled,
-                        onRunBackupNow = {
-                            if (settings.backupFolderTreeUri.isBlank()) backupFolderLauncher.launch(null)
-                            else onRunBackupNow()
-                        },
-                        onRestoreBackup = { restoreFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                        onOpenStatsBackup = onOpenStatsBackup
+                        onSetAutoBackupSchedule = onSetAutoBackupSchedule,
+                        onSetAutoBackupKeepCount = onSetAutoBackupKeepCount,
+                        onSetAutoBackupCategories = onSetAutoBackupCategories,
+                        onCreateBackupNow = onCreateZipBackupNow,
+                        onPreviewBackupUri = onPreviewBackupUri,
+                        onPreviewLatestBackup = onPreviewLatestBackup,
+                        onConfirmRestore = onConfirmRestoreBackupFile,
+                        onOpenStats = onOpenStatsBackup
                     )
 
                     SettingsCategory.ABOUT -> AboutSettingsPage(
@@ -903,7 +935,7 @@ private fun AppearanceSettingsPage(
                 )
                 SettingsActionRow(
                     title = "Fonts (${FontPresetId.entries.size} collections)",
-                    subtitle = "${tc.fontPreset.label} + Cairo Arabic",
+                    subtitle = tc.fontPreset.label,
                     icon = Icons.Rounded.FontDownload,
                     index = 2,
                     count = 7,
@@ -1052,9 +1084,87 @@ private fun LibrarySettingsPage(
     onSetHideShortClips: (Boolean) -> Unit,
     onUnhideAllTracks: () -> Unit,
     onRescanLibrary: () -> Unit,
+    onReindexLibrary: () -> Unit,
+    onSetScanFilterConfig: (com.example.core.library.data.prefs.ScanFilterConfig) -> Unit,
+    onUpdateSwipeActions: ((com.example.core.library.data.prefs.SwipeActionsConfig) -> com.example.core.library.data.prefs.SwipeActionsConfig) -> Unit,
     onOpenDuplicates: () -> Unit
 ) {
     val hiddenCount = settings.hiddenTrackFingerprints.size
+    val filters = settings.scanSettings.scanFilterConfig
+    val swipeCfg = settings.swipeActions
+    var confirmReindex by remember { mutableStateOf(false) }
+    var editingSwipeSide by remember { mutableStateOf<String?>(null) } // "right" or "left"
+
+    if (confirmReindex) {
+        AlertDialog(
+            onDismissRequest = { confirmReindex = false },
+            title = { Text("Reindex entire library?") },
+            text = {
+                Text("This rebuilds metadata, artist/genre indexes, and art caches from scratch. Your favorites, ratings, tags, moods, notes, playlists, and play history will be kept.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmReindex = false
+                        onReindexLibrary()
+                    },
+                    modifier = Modifier.testTag("confirm_reindex_button")
+                ) {
+                    Text("Reindex")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReindex = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    editingSwipeSide?.let { side ->
+        val isRight = side == "right"
+        val current = if (isRight) swipeCfg.swipeRight else swipeCfg.swipeLeft
+        AlertDialog(
+            onDismissRequest = { editingSwipeSide = null },
+            title = { Text(if (isRight) "Swipe right action" else "Swipe left action") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    com.example.core.library.data.prefs.SwipeAction.entries.forEach { action ->
+                        val selected = action == current
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onUpdateSwipeActions { cfg ->
+                                        if (isRight) cfg.copy(swipeRight = action) else cfg.copy(swipeLeft = action)
+                                    }
+                                    editingSwipeSide = null
+                                }
+                                .padding(vertical = 8.dp, horizontal = 4.dp)
+                                .testTag("swipe_picker_${side}_${action.id}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            RadioButton(selected = selected, onClick = null)
+                            Text(
+                                text = action.label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { editingSwipeSide = null }) { Text("Close") }
+            }
+        )
+    }
+
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().widthIn(max = 680.dp),
@@ -1062,14 +1172,14 @@ private fun LibrarySettingsPage(
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         item(key = "lib_refresh") {
-            SettingsSection("Refresh") {
+            SettingsSection("Refresh & reindex") {
                 SettingsSwitchRow(
                     title = "Refresh on startup",
                     subtitle = "Run an incremental check after the first frame",
                     checked = settings.refreshOnStartup,
                     onCheckedChange = onSetRefreshOnStartup,
                     index = 0,
-                    count = 3,
+                    count = 4,
                     testTag = "settings_refresh_startup"
                 )
                 SettingsSwitchRow(
@@ -1078,23 +1188,146 @@ private fun LibrarySettingsPage(
                     checked = settings.refreshOnFileChange,
                     onCheckedChange = onSetRefreshOnFileChange,
                     index = 1,
-                    count = 3,
+                    count = 4,
                     testTag = "settings_refresh_file_change"
                 )
                 SettingsActionRow(
-                    title = "Rescan library",
-                    subtitle = "Check device storage for added or removed tracks",
+                    title = "Refresh library",
+                    subtitle = "Quick incremental check for added or removed tracks",
                     icon = Icons.Rounded.Refresh,
                     index = 2,
-                    count = 3,
+                    count = 4,
                     onClick = onRescanLibrary,
                     testTag = "settings_rescan_row"
+                )
+                SettingsActionRow(
+                    title = "Reindex library",
+                    subtitle = "Full rebuild of metadata & indexes (keeps user data)",
+                    icon = Icons.Rounded.Refresh,
+                    index = 3,
+                    count = 4,
+                    onClick = { confirmReindex = true },
+                    testTag = "settings_reindex_row"
+                )
+            }
+        }
+        item(key = "lib_scan_filters") {
+            SettingsSection("Scan filters") {
+                ScanFilterStepperRow(
+                    title = "Ignore shorter than",
+                    enabled = filters.ignoreShorterEnabled,
+                    valueLabel = "${filters.ignoreShorterSeconds}s",
+                    canDecrease = filters.ignoreShorterSeconds > 5,
+                    canIncrease = !filters.ignoreLongerEnabled || filters.ignoreShorterSeconds + 5 < filters.ignoreLongerSeconds,
+                    onToggle = { onSetScanFilterConfig(filters.copy(ignoreShorterEnabled = it)) },
+                    onDecrease = { onSetScanFilterConfig(filters.copy(ignoreShorterSeconds = (filters.ignoreShorterSeconds - 5).coerceAtLeast(1))) },
+                    onIncrease = {
+                        val next = filters.ignoreShorterSeconds + 5
+                        val updated = filters.copy(ignoreShorterSeconds = next)
+                        if (updated.isDurationRangeValid) onSetScanFilterConfig(updated)
+                    },
+                    index = 0,
+                    count = 4,
+                    testTag = "filter_ignore_shorter"
+                )
+                ScanFilterStepperRow(
+                    title = "Ignore longer than",
+                    enabled = filters.ignoreLongerEnabled,
+                    valueLabel = "${filters.ignoreLongerSeconds / 60}m",
+                    canDecrease = filters.ignoreLongerSeconds > 60 && (!filters.ignoreShorterEnabled || filters.ignoreLongerSeconds - 60 > filters.ignoreShorterSeconds),
+                    canIncrease = filters.ignoreLongerSeconds < 86_400,
+                    onToggle = {
+                        val updated = filters.copy(
+                            ignoreLongerEnabled = it,
+                            ignoreLongerSeconds = if (it && filters.ignoreLongerSeconds <= filters.ignoreShorterSeconds) filters.ignoreShorterSeconds + 60 else filters.ignoreLongerSeconds
+                        )
+                        onSetScanFilterConfig(updated)
+                    },
+                    onDecrease = {
+                        val next = (filters.ignoreLongerSeconds - 60).coerceAtLeast(60)
+                        val updated = filters.copy(ignoreLongerSeconds = next)
+                        if (updated.isDurationRangeValid) onSetScanFilterConfig(updated)
+                    },
+                    onIncrease = { onSetScanFilterConfig(filters.copy(ignoreLongerSeconds = (filters.ignoreLongerSeconds + 60).coerceAtMost(86_400))) },
+                    index = 1,
+                    count = 4,
+                    testTag = "filter_ignore_longer"
+                )
+                ScanFilterStepperRow(
+                    title = "Ignore smaller than",
+                    enabled = filters.ignoreSmallerEnabled,
+                    valueLabel = if (filters.ignoreSmallerKb >= 1024) "${filters.ignoreSmallerKb / 1024} MB" else "${filters.ignoreSmallerKb} KB",
+                    canDecrease = filters.ignoreSmallerKb > 16,
+                    canIncrease = !filters.ignoreLargerEnabled || (filters.ignoreSmallerKb + 64).toLong() * 1024L < filters.ignoreLargerMb.toLong() * 1024L * 1024L,
+                    onToggle = { onSetScanFilterConfig(filters.copy(ignoreSmallerEnabled = it)) },
+                    onDecrease = { onSetScanFilterConfig(filters.copy(ignoreSmallerKb = (filters.ignoreSmallerKb - 64).coerceAtLeast(16))) },
+                    onIncrease = {
+                        val updated = filters.copy(ignoreSmallerKb = filters.ignoreSmallerKb + 64)
+                        if (updated.isSizeRangeValid) onSetScanFilterConfig(updated)
+                    },
+                    index = 2,
+                    count = 4,
+                    testTag = "filter_ignore_smaller"
+                )
+                ScanFilterStepperRow(
+                    title = "Ignore larger than",
+                    enabled = filters.ignoreLargerEnabled,
+                    valueLabel = if (filters.ignoreLargerMb >= 1024) "${filters.ignoreLargerMb / 1024} GB" else "${filters.ignoreLargerMb} MB",
+                    canDecrease = filters.ignoreLargerMb > 10 && (!filters.ignoreSmallerEnabled || (filters.ignoreLargerMb - 50).toLong() * 1024L * 1024L > filters.ignoreSmallerKb.toLong() * 1024L),
+                    canIncrease = filters.ignoreLargerMb < 10_240,
+                    onToggle = {
+                        val updated = filters.copy(
+                            ignoreLargerEnabled = it,
+                            ignoreLargerMb = if (it && filters.ignoreLargerMb.toLong() * 1024L <= filters.ignoreSmallerKb.toLong()) ((filters.ignoreSmallerKb / 1024) + 10).coerceAtLeast(50) else filters.ignoreLargerMb
+                        )
+                        onSetScanFilterConfig(updated)
+                    },
+                    onDecrease = {
+                        val next = (filters.ignoreLargerMb - 50).coerceAtLeast(10)
+                        val updated = filters.copy(ignoreLargerMb = next)
+                        if (updated.isSizeRangeValid) onSetScanFilterConfig(updated)
+                    },
+                    onIncrease = { onSetScanFilterConfig(filters.copy(ignoreLargerMb = (filters.ignoreLargerMb + 50).coerceAtMost(10_240))) },
+                    index = 3,
+                    count = 4,
+                    testTag = "filter_ignore_larger"
+                )
+            }
+        }
+        item(key = "lib_swipe_actions") {
+            SettingsSection("Song card swipe actions") {
+                SettingsActionRow(
+                    title = "Swipe right",
+                    subtitle = swipeCfg.swipeRight.label,
+                    icon = Icons.Rounded.Tune,
+                    index = 0,
+                    count = 3,
+                    onClick = { editingSwipeSide = "right" },
+                    testTag = "settings_swipe_right_row"
+                )
+                SettingsActionRow(
+                    title = "Swipe left",
+                    subtitle = swipeCfg.swipeLeft.label,
+                    icon = Icons.Rounded.Tune,
+                    index = 1,
+                    count = 3,
+                    onClick = { editingSwipeSide = "left" },
+                    testTag = "settings_swipe_left_row"
+                )
+                SettingsSwitchRow(
+                    title = "Use global actions in queue",
+                    subtitle = "Off keeps default swipe-to-remove inside the queue",
+                    checked = swipeCfg.useGlobalInQueue,
+                    onCheckedChange = { enabled -> onUpdateSwipeActions { it.copy(useGlobalInQueue = enabled) } },
+                    index = 2,
+                    count = 3,
+                    testTag = "settings_swipe_queue_global"
                 )
             }
         }
         item(key = "lib_sources") {
-            val count = if (hiddenCount > 0) 6 else 5
-            SettingsSection("Folders, filters & metadata") {
+            val count = if (hiddenCount > 0) 5 else 4
+            SettingsSection("Folders & metadata") {
                 SettingsActionRow(
                     title = "Folders & filters",
                     subtitle = "${settings.scanSettings.folderMode.label} • ${settings.scanSettings.selectedFolders.size} selected",
@@ -1130,20 +1363,12 @@ private fun LibrarySettingsPage(
                     index = 3,
                     count = count
                 )
-                SettingsSwitchRow(
-                    title = "Hide short clips",
-                    subtitle = "Ignore clips shorter than ${settings.scanSettings.minDurationSeconds}s",
-                    checked = settings.scanSettings.hideShortClips,
-                    onCheckedChange = onSetHideShortClips,
-                    index = 4,
-                    count = count
-                )
                 if (hiddenCount > 0) {
                     SettingsActionRow(
                         title = "Restore hidden songs ($hiddenCount)",
                         subtitle = "Show songs previously hidden from the library",
                         icon = Icons.Rounded.VisibilityOff,
-                        index = 5,
+                        index = 4,
                         count = count,
                         onClick = onUnhideAllTracks,
                         testTag = "settings_restore_hidden_row"
@@ -1389,7 +1614,7 @@ private fun NotificationsWidgetsSettingsPage(
                 )
                 SettingsActionRow(
                     title = "Home screen widget",
-                    subtitle = widgetMessage ?: "Pin the sonata playback widget to your home screen",
+                    subtitle = widgetMessage ?: "Pin the Sonata playback widget to your home screen",
                     icon = Icons.Rounded.Widgets,
                     index = 1,
                     count = 2,
@@ -1401,9 +1626,9 @@ private fun NotificationsWidgetsSettingsPage(
                                 mgr.isRequestPinAppWidgetSupported && mgr.requestPinAppWidget(provider, null, null)
                             }.getOrDefault(false)
                             widgetMessage = if (ok) "Follow your launcher prompt to place the widget"
-                            else "Add the sonata widget from your launcher's widget picker"
+                            else "Add the Sonata widget from your launcher's widget picker"
                         } else {
-                            widgetMessage = "Add the sonata widget from your launcher's widget picker"
+                            widgetMessage = "Add the Sonata widget from your launcher's widget picker"
                         }
                     },
                     testTag = "settings_widget_row"
@@ -1511,7 +1736,7 @@ private fun AboutSettingsPage(
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         item(key = "about_group") {
-            SettingsSection("sonata") {
+            SettingsSection("Sonata") {
                 SettingsActionRow(
                     title = "Replay app tour",
                     subtitle = "Walk through gestures, designs, lyrics & folders",
@@ -1522,7 +1747,7 @@ private fun AboutSettingsPage(
                     testTag = "settings_replay_tour_row"
                 )
                 SettingsActionRow(
-                    title = "About sonata",
+                    title = "About Sonata",
                     subtitle = if (hasCrashLog) "Version ${BuildConfig.VERSION_NAME} • Crash report saved"
                     else "Version ${BuildConfig.VERSION_NAME} • Offline-first",
                     icon = if (hasCrashLog) Icons.Rounded.BugReport else Icons.Rounded.Info,
@@ -1617,3 +1842,88 @@ private fun SettingsSwitchRow(
         }
     }
 }
+
+@Composable
+private fun ScanFilterStepperRow(
+    title: String,
+    enabled: Boolean,
+    valueLabel: String,
+    canDecrease: Boolean,
+    canIncrease: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+    index: Int,
+    count: Int,
+    testTag: String
+) {
+    Surface(
+        shape = segmentedCardShape(index, count, outerCorner = 24.dp, innerCorner = 8.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.size(8.dp))
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = onToggle,
+                    modifier = Modifier.testTag("${testTag}_toggle")
+                )
+            }
+            if (enabled) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Threshold",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        IconButton(
+                            onClick = onDecrease,
+                            enabled = canDecrease,
+                            modifier = Modifier.testTag("${testTag}_minus")
+                        ) {
+                            Icon(Icons.Rounded.Remove, contentDescription = "Decrease $title")
+                        }
+                        Text(
+                            text = valueLabel,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.widthIn(min = 52.dp),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                        IconButton(
+                            onClick = onIncrease,
+                            enabled = canIncrease,
+                            modifier = Modifier.testTag("${testTag}_plus")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "Increase $title")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

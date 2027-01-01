@@ -43,7 +43,10 @@ import kotlinx.coroutines.withContext
 data class ScanStatus(
     val isScanning: Boolean = false,
     val progress: ScanProgress? = null,
-    val lastError: String? = null
+    val lastError: String? = null,
+    val isFullReindex: Boolean = false,
+    val isInitialIndex: Boolean = false,
+    val isQuietBackground: Boolean = false
 )
 
 class LibraryRepository(
@@ -131,7 +134,35 @@ class LibraryRepository(
     }
 
     suspend fun runIncrementalScan(
+        trigger: String = "manual",
+        quietIfUnchanged: Boolean = false,
         onProgress: (ScanProgress) -> Unit = {}
+    ): ScanReportEntity = executeScan(
+        trigger = trigger,
+        forceFullReindex = false,
+        quietIfUnchanged = quietIfUnchanged,
+        onProgress = onProgress
+    )
+
+    /**
+     * Full manual reindex: rebuilds derived track metadata, relation tables, and art caches
+     * safely inside a Room transaction while preserving ALL user data (favorites, ratings, tags,
+     * moods, notes, bookmarks, playlists, play history) matched by audio fingerprint.
+     */
+    suspend fun runFullReindex(
+        onProgress: (ScanProgress) -> Unit = {}
+    ): ScanReportEntity = executeScan(
+        trigger = "manual_reindex",
+        forceFullReindex = true,
+        quietIfUnchanged = false,
+        onProgress = onProgress
+    )
+
+    private suspend fun executeScan(
+        trigger: String,
+        forceFullReindex: Boolean,
+        quietIfUnchanged: Boolean,
+        onProgress: (ScanProgress) -> Unit
     ): ScanReportEntity = withContext(Dispatchers.IO) {
         if (!scanMutex.tryLock()) {
             // Wait for the active scan to finish and return the latest report without running a duplicate scan.
@@ -151,11 +182,29 @@ class LibraryRepository(
                     )
             }
         }
-        _scanStatus.value = ScanStatus(isScanning = true, progress = ScanProgress(0, 0, ""))
+        com.example.core.library.scanner.LibraryScanCoordinator.logTrigger(
+            trigger = trigger,
+            detail = if (forceFullReindex) "full_reindex" else if (quietIfUnchanged) "quiet_incremental" else "incremental"
+        )
+        val existing = trackDao.getAllTracksSnapshot()
+        val isInitialIndex = existing.isEmpty()
+        val showVisibleStatus = isInitialIndex || forceFullReindex || !quietIfUnchanged
+        if (showVisibleStatus) {
+            _scanStatus.value = ScanStatus(
+                isScanning = true,
+                progress = ScanProgress(0, 0, ""),
+                isFullReindex = forceFullReindex,
+                isInitialIndex = isInitialIndex,
+                isQuietBackground = false
+            )
+        }
         try {
             val startedAt = System.currentTimeMillis()
             val scanSettings = settingsRepository.settingsFlow.first().scanSettings
-            val existing = trackDao.getAllTracksSnapshot()
+
+            if (forceFullReindex) {
+                com.example.core.library.scanner.LibraryScanCoordinator.clearMediaScannerCache()
+            }
 
             val (scannedRecords, noMediaFolders) = if (
                 context != null && FileSystemMusicScanner.hasAllFilesAccess()
@@ -170,9 +219,17 @@ class LibraryRepository(
                     context = context,
                     settings = scanSettings,
                     existingTracks = existing,
-                    mediaStoreHintsByPath = msHints
+                    mediaStoreHintsByPath = msHints,
+                    forceFullReindex = forceFullReindex
                 ) { prog ->
-                    _scanStatus.value = ScanStatus(isScanning = true, progress = prog)
+                    if (showVisibleStatus) {
+                        _scanStatus.value = ScanStatus(
+                            isScanning = true,
+                            progress = prog,
+                            isFullReindex = forceFullReindex,
+                            isInitialIndex = isInitialIndex
+                        )
+                    }
                     onProgress(prog)
                 }
                 val emptySelection = scanSettings.musicSourceMode == com.example.core.library.data.prefs.MusicSourceMode.SELECTED_FOLDERS &&
@@ -186,7 +243,14 @@ class LibraryRepository(
                 }
             } else {
                 scanner.scanDeviceAudio(scanSettings) { prog ->
-                    _scanStatus.value = ScanStatus(isScanning = true, progress = prog)
+                    if (showVisibleStatus) {
+                        _scanStatus.value = ScanStatus(
+                            isScanning = true,
+                            progress = prog,
+                            isFullReindex = forceFullReindex,
+                            isInitialIndex = isInitialIndex
+                        )
+                    }
                     onProgress(prog)
                 }
             }
@@ -201,34 +265,48 @@ class LibraryRepository(
                 finishedAtMs = finishedAt
             )
 
-            if (diff.tracksToInsert.isNotEmpty()) {
-                trackDao.upsertTracks(diff.tracksToInsert)
-                personalDao.insertIfAbsent(
-                    diff.tracksToInsert.map { TrackPersonalStateEntity(fingerprint = it.fingerprint) }
-                )
-            }
-            if (diff.tracksToUpdate.isNotEmpty()) {
-                trackDao.updateTracks(diff.tracksToUpdate)
-            }
-            if (diff.missingTrackIds.isNotEmpty()) {
-                trackDao.markMissing(diff.missingTrackIds)
+            val hasChanges = diff.tracksToInsert.isNotEmpty() ||
+                diff.tracksToUpdate.isNotEmpty() ||
+                diff.missingTrackIds.isNotEmpty()
+
+            if (!hasChanges && !forceFullReindex && quietIfUnchanged) {
+                // Keep quiet background refreshes completely invisible when nothing changed
+                return@withContext diff.report
             }
 
-            val reportId = scanReportDao.saveReportWithItems(diff.report, diff.reportItems)
+            val reportId = database.withTransaction {
+                if (diff.tracksToInsert.isNotEmpty()) {
+                    diff.tracksToInsert.chunked(300).forEach { trackDao.upsertTracks(it) }
+                    diff.tracksToInsert
+                        .map { TrackPersonalStateEntity(fingerprint = it.fingerprint) }
+                        .chunked(300)
+                        .forEach { personalDao.insertIfAbsent(it) }
+                }
+                if (diff.tracksToUpdate.isNotEmpty()) {
+                    diff.tracksToUpdate.chunked(300).forEach { trackDao.updateTracks(it) }
+                }
+                if (diff.missingTrackIds.isNotEmpty()) {
+                    diff.missingTrackIds.chunked(300).forEach { trackDao.markMissing(it) }
+                }
+                scanReportDao.saveReportWithItems(diff.report, diff.reportItems)
+            }
+
             settingsRepository.updateScanSettings { it.copy(lastScanEpochMs = finishedAt) }
             val maxAddedSec = maxOf(
                 finishedAt / 1000L,
                 scannedRecords.maxOfOrNull { it.dateAddedEpochSec } ?: 0L
             )
             settingsRepository.setInitialImportCutoffSecIfUnset(maxAddedSec)
-            val multiValueConfig = settingsRepository.settingsFlow.first().multiValueConfig
-            reindexMultiValueRelations(multiValueConfig)
+            if (hasChanges || forceFullReindex) {
+                val multiValueConfig = settingsRepository.settingsFlow.first().multiValueConfig
+                reindexMultiValueRelations(multiValueConfig)
+                com.example.core.ui.AlbumArtResolver.clearMissingCache()
+                context?.let { ctx ->
+                    com.example.core.library.scanner.ArtworkCacheWorker.enqueue(ctx)
+                }
+            }
 
             _scanStatus.value = ScanStatus(isScanning = false, progress = null, lastError = null)
-            com.example.core.ui.AlbumArtResolver.clearMissingCache()
-            context?.let { ctx ->
-                com.example.core.library.scanner.ArtworkCacheWorker.enqueue(ctx)
-            }
             diff.report.copy(id = reportId)
         } catch (e: Exception) {
             _scanStatus.value = ScanStatus(

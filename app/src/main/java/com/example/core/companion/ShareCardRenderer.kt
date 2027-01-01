@@ -114,7 +114,7 @@ object ShareCardRenderer {
         }
         canvas.save()
         canvas.translate(456f, 170f)
-        StaticLayout.Builder.obtain(title.ifBlank { "sonata" }, 0, title.ifBlank { "sonata" }.length, titlePaint, 528)
+        StaticLayout.Builder.obtain(title.ifBlank { "Sonata" }, 0, title.ifBlank { "Sonata" }.length, titlePaint, 528)
             .setMaxLines(2)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .build()

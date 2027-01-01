@@ -38,17 +38,17 @@ class SonoraDatabaseRobolectricTest {
     }
 
     @Test
-    fun `fts4 searches Arabic normalized track titles accurately`() = runTest {
+    fun `fts4 searches accent-folded track titles accurately`() = runTest {
         val track = TrackEntity(
             contentUri = "content://media/external/audio/media/42",
             mediaStoreId = 42L,
-            displayName = "أميرة الليل.flac",
-            title = "أميرة الليل",
-            artist = "فيروز",
-            albumArtist = "فيروز",
-            album = "ليالي",
+            displayName = "Café Nocturne.flac",
+            title = "Café Nocturne",
+            artist = "René Clément",
+            albumArtist = "René Clément",
+            album = "Soirée",
             albumId = 1L,
-            genre = "Arabic",
+            genre = "Jazz",
             composer = "",
             year = 1978,
             trackNumber = 1,
@@ -60,20 +60,20 @@ class SonoraDatabaseRobolectricTest {
             bitrateKbps = 900,
             sampleRateHz = 44100,
             bitDepth = 16,
-            folderPath = "Music/Arabic",
-            folderName = "Arabic",
-            filePath = "/Music/Arabic/أميرة الليل.flac",
+            folderPath = "Music/Jazz",
+            folderName = "Jazz",
+            filePath = "/Music/Jazz/Café Nocturne.flac",
             dateAddedEpochSec = 1000L,
             lastModifiedMs = 1000L,
-            fingerprint = "fp_arabic_42",
-            normalizedSearchText = TextNormalizer.normalize("أميرة الليل فيروز ليالي")
+            fingerprint = "fp_cafe_42",
+            normalizedSearchText = TextNormalizer.normalize("Café Nocturne René Clément Soirée")
         )
 
         db.trackDao().upsertTracks(listOf(track))
-        // User searches without hamza/ta marbuta
-        val hits = db.trackDao().searchFts(TextNormalizer.toFtsQuery("اميره"))
+        // User searches without accents
+        val hits = db.trackDao().searchFts(TextNormalizer.toFtsQuery("cafe rene"))
         assertEquals(1, hits.size)
-        assertEquals("أميرة الليل", hits.first().title)
+        assertEquals("Café Nocturne", hits.first().title)
     }
 
     @Test

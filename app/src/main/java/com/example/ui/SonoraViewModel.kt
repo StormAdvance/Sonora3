@@ -547,13 +547,20 @@ class SonoraViewModel @Inject constructor(
      * Single entry point for library refresh across pull-to-refresh, startup, MediaStore observer,
      * and app resume. Never runs two scans concurrently and emits a concise summary message.
      */
-    fun refreshLibrary(userInitiated: Boolean = true, quietIfUnchanged: Boolean = false) {
+    fun refreshLibrary(
+        userInitiated: Boolean = true,
+        quietIfUnchanged: Boolean = false,
+        trigger: String = if (userInitiated) "manual_refresh" else "background_refresh"
+    ) {
         if (activeRefreshJob?.isActive == true || scanStatus.value.isScanning) return
         val pending = pendingFolderSaveJob
         activeRefreshJob = viewModelScope.launch {
             if (pending != null && pending.isActive) pending.join()
             runCatching {
-                libraryRepo.runIncrementalScan()
+                libraryRepo.runIncrementalScan(
+                    trigger = trigger,
+                    quietIfUnchanged = quietIfUnchanged
+                )
             }.onSuccess { report ->
                 val added = report.addedCount
                 val removed = report.missingCount
@@ -565,7 +572,9 @@ class SonoraViewModel @Inject constructor(
                         "${report.changedCount + report.movedCount} updated"
                     else -> "Already up to date"
                 }
-                if (userInitiated || (!quietIfUnchanged || added > 0 || removed > 0)) {
+                if (userInitiated || (!quietIfUnchanged && (added > 0 || removed > 0 || report.changedCount > 0))) {
+                    _refreshMessage.value = msg
+                } else if (!userInitiated && (added > 0 || removed > 0)) {
                     _refreshMessage.value = msg
                 }
             }.onFailure { err ->
@@ -574,6 +583,37 @@ class SonoraViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /**
+     * Manual full reindex: rebuilds derived track metadata, relation tables, and art caches
+     * while preserving all user data (favorites, ratings, tags, playlists, history).
+     */
+    fun reindexLibrary() {
+        if (activeRefreshJob?.isActive == true || scanStatus.value.isScanning) return
+        activeRefreshJob = viewModelScope.launch {
+            runCatching {
+                libraryRepo.runFullReindex()
+            }.onSuccess { report ->
+                _refreshMessage.value = "Reindexed ${report.totalIndexed} songs"
+            }.onFailure { err ->
+                _refreshMessage.value = err.message ?: "Reindex failed"
+            }
+        }
+    }
+
+    fun setScanFilterConfig(config: com.example.core.library.data.prefs.ScanFilterConfig) {
+        if (!config.isDurationRangeValid || !config.isSizeRangeValid) return
+        viewModelScope.launch {
+            settingsRepo.updateScanSettings { current ->
+                current.copy(scanFilterConfig = config)
+            }
+            refreshLibrary(userInitiated = false, quietIfUnchanged = true, trigger = "scan_filter_change")
+        }
+    }
+
+    fun updateSwipeActions(transform: (com.example.core.library.data.prefs.SwipeActionsConfig) -> com.example.core.library.data.prefs.SwipeActionsConfig) {
+        viewModelScope.launch { settingsRepo.updateSwipeActions(transform) }
     }
 
     fun saveAndStartScan(selectedPaths: Set<String>? = null, useWorkManager: Boolean = true) {
@@ -593,7 +633,7 @@ class SonoraViewModel @Inject constructor(
             if (useWorkManager) {
                 LibraryScanWorker.enqueue(appContext)
             } else {
-                runCatching { libraryRepo.runIncrementalScan() }
+                runCatching { libraryRepo.runIncrementalScan(trigger = "save_and_scan") }
             }
         }
         pendingFolderSaveJob = job
@@ -892,32 +932,223 @@ class SonoraViewModel @Inject constructor(
         }
     }
 
-    fun setAutoBackupEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepo.setAutoBackupEnabled(enabled)
-            AutoBackupWorker.schedule(appContext, enabled && settings.value.backupFolderTreeUri.isNotBlank())
-            _backupStatusMessage.value = if (enabled) "Daily auto-backup scheduled" else "Auto-backup paused"
+    fun setBackupFolderPath(path: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            settingsRepo.setBackupFolderPath(path)
+            _backupStatusMessage.value = "Backup folder set: $path"
+            if (settings.value.autoBackupEnabled) {
+                AutoBackupWorker.schedule(appContext, true)
+            }
         }
     }
 
-    fun runManualBackupNow() {
-        val treeUri = settings.value.backupFolderTreeUri
-        if (treeUri.isBlank()) {
-            _backupStatusMessage.value = "Pick a backup folder first"
+    fun ensureDefaultBackupFoldersIfNeeded() {
+        if (settings.value.backupFolderPath.isNotBlank() || settings.value.backupFolderTreeUri.isNotBlank()) return
+        if (!com.example.core.library.scanner.FileSystemMusicScanner.hasAllFilesAccess()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val created = com.example.core.companion.BackupZipManager.ensureDefaultFolders() ?: return@launch
+            settingsRepo.setBackupFolderPath(created.second.absolutePath)
+        }
+    }
+
+    fun setAutoBackupEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepo.setAutoBackupEnabled(enabled)
+            val hasFolder = settings.value.backupFolderPath.isNotBlank() || settings.value.backupFolderTreeUri.isNotBlank()
+            AutoBackupWorker.schedule(appContext, enabled && hasFolder)
+            _backupStatusMessage.value = if (enabled) "Automatic backup scheduled" else "Automatic backup paused"
+        }
+    }
+
+    fun setAutoBackupSchedule(interval: Int, unit: com.example.core.companion.BackupScheduleUnit) {
+        viewModelScope.launch {
+            settingsRepo.setAutoBackupSchedule(interval, unit.id)
+            val hasFolder = settings.value.backupFolderPath.isNotBlank() || settings.value.backupFolderTreeUri.isNotBlank()
+            if (settings.value.autoBackupEnabled && hasFolder) {
+                AutoBackupWorker.schedule(appContext, true)
+            }
+        }
+    }
+
+    fun setAutoBackupKeepCount(count: Int) {
+        viewModelScope.launch {
+            settingsRepo.setAutoBackupKeepCount(count)
+        }
+    }
+
+    fun setAutoBackupCategories(categories: Set<com.example.core.companion.BackupCategory>) {
+        viewModelScope.launch {
+            settingsRepo.setAutoBackupCategoriesCsv(
+                com.example.core.companion.BackupCategory.toCsv(categories)
+            )
+        }
+    }
+
+    fun runManualBackupNow(categories: Set<com.example.core.companion.BackupCategory> = com.example.core.companion.BackupCategory.ALL_SET) {
+        val current = settings.value
+        if (current.backupFolderPath.isBlank() && current.backupFolderTreeUri.isBlank()) {
+            _backupStatusMessage.value = "Choose a backup folder first"
             return
         }
-        _backupStatusMessage.value = "Writing backup..."
+        _backupStatusMessage.value = "Writing ZIP backup..."
         viewModelScope.launch(Dispatchers.IO) {
-            val fileName = AutoBackupWorker.writeBackupToSafFolder(
-                context = appContext,
-                database = database,
-                settingsRepo = settingsRepo,
-                treeUriString = treeUri
-            )
-            _backupStatusMessage.value = if (fileName != null) {
-                "Saved $fileName"
+            if (current.backupFolderPath.isNotBlank()) {
+                val file = AutoBackupWorker.writeZipBackupToFolder(
+                    database = database,
+                    settingsRepo = settingsRepo,
+                    settings = current,
+                    folder = java.io.File(current.backupFolderPath),
+                    categories = categories,
+                    isAuto = false
+                )
+                _backupStatusMessage.value = if (file != null) "Saved ${file.name}" else "Backup failed"
             } else {
-                "Backup failed — re-select folder"
+                val fileName = AutoBackupWorker.writeBackupToSafFolder(
+                    context = appContext,
+                    database = database,
+                    settingsRepo = settingsRepo,
+                    treeUriString = current.backupFolderTreeUri,
+                    categories = categories,
+                    isAuto = false
+                )
+                _backupStatusMessage.value = if (fileName != null) "Saved $fileName" else "Backup failed — re-select folder"
+            }
+        }
+    }
+
+    fun previewBackupUri(
+        uri: Uri,
+        onResult: (com.example.core.companion.BackupZipPreview?, java.io.File?) -> Unit
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val temp = java.io.File(appContext.cacheDir, "pending_restore_${System.currentTimeMillis()}.tmp")
+                appContext.contentResolver.openInputStream(uri)?.use { input ->
+                    temp.outputStream().use { out -> input.copyTo(out) }
+                } ?: error("Cannot open selected file")
+                val header = temp.inputStream().use { fis ->
+                    val b = ByteArray(2)
+                    val n = fis.read(b)
+                    n == 2 && b[0] == 'P'.code.toByte() && b[1] == 'K'.code.toByte()
+                }
+                val renamed = java.io.File(
+                    appContext.cacheDir,
+                    "pending_restore_${System.currentTimeMillis()}.${if (header) "zip" else "json"}"
+                )
+                temp.renameTo(renamed)
+                val preview = com.example.core.companion.BackupZipManager.previewFile(renamed)
+                if (preview == null) {
+                    renamed.delete()
+                    null
+                } else {
+                    preview to renamed
+                }
+            }.getOrNull()
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                if (result == null) {
+                    _backupStatusMessage.value = "Invalid or corrupted Sonata backup file"
+                    onResult(null, null)
+                } else {
+                    onResult(result.first, result.second)
+                }
+            }
+        }
+    }
+
+    fun previewLatestBackupInFolder(
+        onResult: (com.example.core.companion.BackupZipPreview?, java.io.File?) -> Unit
+    ) {
+        val folderPath = settings.value.backupFolderPath
+        if (folderPath.isBlank()) {
+            _backupStatusMessage.value = "Choose a backup folder first"
+            onResult(null, null)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val latest = com.example.core.companion.BackupZipManager.findLatestBackupInFolder(java.io.File(folderPath))
+            val preview = latest?.let { com.example.core.companion.BackupZipManager.previewFile(it) }
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                if (latest == null || preview == null) {
+                    _backupStatusMessage.value = "No valid backup found in folder"
+                    onResult(null, null)
+                } else {
+                    onResult(preview, latest)
+                }
+            }
+        }
+    }
+
+    fun confirmRestoreBackupFile(
+        file: java.io.File,
+        categories: Set<com.example.core.companion.BackupCategory>,
+        mode: com.example.core.companion.BackupRestoreMode,
+        onDone: () -> Unit
+    ) {
+        _backupStatusMessage.value = "Restoring backup..."
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = settings.value
+            val appSnap = AutoBackupWorker.buildAppSettingsSnapshot(current)
+            val applySettings: (com.example.core.designsystem.ThemeConfig?, com.example.core.companion.BackupAppSettings?) -> Unit =
+                { theme, app ->
+                    viewModelScope.launch {
+                        if (theme != null) settingsRepo.updateThemeConfig { theme }
+                        if (app != null) {
+                            settingsRepo.setRefreshOnStartup(app.refreshOnStartup)
+                            settingsRepo.setRefreshOnFileChange(app.refreshOnFileChange)
+                            settingsRepo.setFontScalePercent(app.fontScalePercent)
+                            settingsRepo.setGlowEnabled(app.glowEnabled)
+                            settingsRepo.setGlowIntensity(app.glowIntensity)
+                            settingsRepo.setGlowSize(app.glowSize)
+                            settingsRepo.setGlowBreathing(app.glowBreathing)
+                            settingsRepo.setGlowWarmNightLight(app.glowWarmNightLight)
+                            if (app.swipeActionsConfigJson.isNotBlank()) {
+                                val sw = com.example.core.library.data.prefs.SwipeActionsConfig.fromJson(app.swipeActionsConfigJson)
+                                settingsRepo.updateSwipeActions { sw }
+                            }
+                            if (app.scanFilterConfigJson.isNotBlank()) {
+                                val sf = com.example.core.library.data.prefs.ScanFilterConfig.fromJson(app.scanFilterConfigJson)
+                                settingsRepo.updateScanSettings { it.copy(scanFilterConfig = sf) }
+                            }
+                        }
+                    }
+                }
+            val result = if (file.name.endsWith(".json", ignoreCase = true)) {
+                val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+                if (raw == null || com.example.core.companion.BackupManager.preview(raw) == null) {
+                    com.example.core.companion.BackupRestoreResult(false, mode, emptySet(), errorMessage = "Invalid legacy JSON backup")
+                } else {
+                    val ok = runCatching {
+                        val theme = com.example.core.companion.BackupManager.restore(raw, database)
+                        val app = com.example.core.companion.BackupManager.parseAppSettings(raw)
+                        applySettings(theme, app)
+                        true
+                    }.getOrDefault(false)
+                    com.example.core.companion.BackupRestoreResult(ok, mode, categories, errorMessage = if (ok) null else "Legacy restore failed")
+                }
+            } else {
+                com.example.core.companion.BackupZipManager.restoreFromZipFile(
+                    context = appContext,
+                    zipFile = file,
+                    database = database,
+                    categoriesToRestore = categories,
+                    mode = mode,
+                    currentTheme = current.themeConfig,
+                    currentAppSettings = appSnap,
+                    onApplySettings = applySettings
+                )
+            }
+            if (file.absolutePath.startsWith(appContext.cacheDir.absolutePath)) file.delete()
+            if (result.success) {
+                val s = settings.value
+                AutoBackupWorker.schedule(appContext, s.autoBackupEnabled && (s.backupFolderPath.isNotBlank() || s.backupFolderTreeUri.isNotBlank()))
+            }
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                _backupStatusMessage.value = when {
+                    result.success -> "Restored ${result.restoredCategories.size} categories (${mode.label})"
+                    result.rolledBack -> "Restore failed & rolled back: ${result.errorMessage}"
+                    else -> "Restore failed: ${result.errorMessage}"
+                }
+                onDone()
             }
         }
     }
@@ -1157,6 +1388,13 @@ class SonoraViewModel @Inject constructor(
         }
     }
 
+    fun unhideTrack(fingerprint: String) {
+        if (fingerprint.isBlank()) return
+        viewModelScope.launch {
+            settingsRepo.unhideTrackFingerprint(fingerprint)
+        }
+    }
+
     fun unhideAllTracks() {
         viewModelScope.launch {
             settingsRepo.clearHiddenTrackFingerprints()
@@ -1168,13 +1406,14 @@ class SonoraViewModel @Inject constructor(
         if (ids.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { database.trackDao().deleteByIds(ids) }
-            refreshLibrary(userInitiated = false, quietIfUnchanged = true)
+            refreshLibrary(userInitiated = false, quietIfUnchanged = true, trigger = "after_delete")
         }
     }
 
     fun rescanSingleFile(track: TrackEntity) {
         val path = track.filePath
         if (path.isNotBlank()) {
+            com.example.core.library.scanner.LibraryScanCoordinator.markOwnMediaStoreWrite()
             android.media.MediaScannerConnection.scanFile(
                 appContext,
                 arrayOf(path),
@@ -1274,5 +1513,222 @@ class SonoraViewModel @Inject constructor(
         hub.updateDspConfig { DspConfig() }
         playerController.setPlaybackParams(1f, 0f, false)
         playerController.setBitPerfectMode(false)
+    }
+
+    // ── Freestyle Canvas ────────────────────────────────────────────────────────────────────────
+
+    val canvasBoards: StateFlow<List<com.example.core.library.data.db.CanvasBoardEntity>> =
+        database.canvasDao().observeBoards()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _activeCanvasBoardId = MutableStateFlow<Long?>(null)
+    val activeCanvasBoardId: StateFlow<Long?> = _activeCanvasBoardId.asStateFlow()
+
+    val activeCanvasItems: StateFlow<List<com.example.core.library.data.db.CanvasItemEntity>> =
+        kotlinx.coroutines.flow.combine(canvasBoards, _activeCanvasBoardId) { boards, selectedId ->
+            boards.firstOrNull { it.id == selectedId }?.id ?: boards.firstOrNull()?.id
+        }
+            .distinctUntilChanged()
+            .flatMapLatest { boardId ->
+                if (boardId == null) kotlinx.coroutines.flow.flowOf(emptyList())
+                else database.canvasDao().observeItemsForBoard(boardId)
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun selectCanvasBoard(boardId: Long) {
+        _activeCanvasBoardId.value = boardId
+    }
+
+    suspend fun ensureDefaultCanvasBoard(): Long = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val dao = database.canvasDao()
+        val boards = dao.getAllBoards()
+        if (boards.isNotEmpty()) {
+            val selected = boards.firstOrNull { it.id == _activeCanvasBoardId.value } ?: boards.first()
+            _activeCanvasBoardId.value = selected.id
+            selected.id
+        } else {
+            val now = System.currentTimeMillis()
+            val id = dao.insertBoard(
+                com.example.core.library.data.db.CanvasBoardEntity(
+                    name = "My Canvas",
+                    sortOrder = 0,
+                    createdAtMs = now,
+                    updatedAtMs = now
+                )
+            )
+            _activeCanvasBoardId.value = id
+            id
+        }
+    }
+
+    fun addCanvasBoard(name: String) {
+        val clean = name.trim().ifBlank { "Untitled Board" }
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = database.canvasDao()
+            val existing = dao.getAllBoards()
+            val now = System.currentTimeMillis()
+            val id = dao.insertBoard(
+                com.example.core.library.data.db.CanvasBoardEntity(
+                    name = clean,
+                    sortOrder = existing.size,
+                    createdAtMs = now,
+                    updatedAtMs = now
+                )
+            )
+            _activeCanvasBoardId.value = id
+        }
+    }
+
+    fun renameCanvasBoard(boardId: Long, newName: String) {
+        val clean = newName.trim().ifBlank { return }
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = database.canvasDao()
+            val board = dao.getAllBoards().firstOrNull { it.id == boardId } ?: return@launch
+            dao.updateBoard(board.copy(name = clean, updatedAtMs = System.currentTimeMillis()))
+        }
+    }
+
+    fun deleteCanvasBoard(boardId: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = database.canvasDao()
+            val boards = dao.getAllBoards()
+            if (boards.size <= 1) return@launch
+            dao.deleteBoardWithItems(boardId)
+            val remaining = dao.getAllBoards()
+            if (_activeCanvasBoardId.value == boardId) {
+                _activeCanvasBoardId.value = remaining.firstOrNull()?.id
+            }
+        }
+    }
+
+    fun reorderCanvasBoards(orderedIds: List<Long>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = database.canvasDao()
+            val byId = dao.getAllBoards().associateBy { it.id }
+            val updated = orderedIds.mapIndexedNotNull { index, id ->
+                byId[id]?.copy(sortOrder = index, updatedAtMs = System.currentTimeMillis())
+            }
+            if (updated.isNotEmpty()) dao.updateBoards(updated)
+        }
+    }
+
+    fun updateCanvasViewport(boardId: Long, x: Float, y: Float, zoom: Float) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = database.canvasDao()
+            val board = dao.getAllBoards().firstOrNull { it.id == boardId } ?: return@launch
+            dao.updateBoard(
+                board.copy(
+                    viewportX = x,
+                    viewportY = y,
+                    viewportZoom = zoom.coerceIn(0.25f, 3.0f),
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    fun addItemsToCanvas(
+        requests: List<com.example.core.ui.CanvasAddRequest>,
+        targetBoardId: Long? = null,
+        onAdded: ((Int) -> Unit)? = null
+    ) {
+        if (requests.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = database.canvasDao()
+            val boardId = targetBoardId ?: ensureDefaultCanvasBoard()
+            val board = dao.getAllBoards().firstOrNull { it.id == boardId }
+            val existing = dao.getItemsForBoard(boardId).toMutableList()
+            var nextZ = (existing.maxOfOrNull { it.zIndex } ?: 0) + 1
+            val centerX = -(board?.viewportX ?: 0f)
+            val centerY = -(board?.viewportY ?: 0f)
+            val now = System.currentTimeMillis()
+            val toInsert = ArrayList<com.example.core.library.data.db.CanvasItemEntity>(requests.size)
+            for (req in requests) {
+                val preset = com.example.core.library.data.db.CanvasSizePreset.MEDIUM
+                val (w, h) = if (req.type == com.example.core.library.data.db.CanvasItemType.GROUP) {
+                    320f to 220f
+                } else {
+                    preset.defaultWidthDp to preset.defaultHeightDp
+                }
+                val (px, py) = com.example.feature.canvas.CanvasGeometry.findFreeSlotNearCenter(
+                    existing = existing,
+                    viewportX = board?.viewportX ?: 0f,
+                    viewportY = board?.viewportY ?: 0f,
+                    zoom = board?.viewportZoom ?: 1f,
+                    cardWidthDp = w,
+                    cardHeightDp = h
+                )
+                val item = com.example.core.library.data.db.CanvasItemEntity(
+                    boardId = boardId,
+                    itemType = req.type.id,
+                    stableRef = req.stableRef,
+                    title = req.title,
+                    subtitle = req.subtitle,
+                    posX = px,
+                    posY = py,
+                    widthDp = w,
+                    heightDp = h,
+                    sizePreset = preset.id,
+                    zIndex = if (req.type == com.example.core.library.data.db.CanvasItemType.GROUP) 0 else nextZ++,
+                    noteText = req.noteText,
+                    artUri = req.artUri,
+                    artFilePath = req.artFilePath,
+                    artAlbumId = req.artAlbumId,
+                    createdAtMs = now,
+                    updatedAtMs = now
+                )
+                existing.add(item)
+                toInsert.add(item)
+            }
+            if (toInsert.isNotEmpty()) {
+                dao.insertItems(toInsert)
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    onAdded?.invoke(toInsert.size)
+                }
+            }
+        }
+    }
+
+    suspend fun getTracksForPlaylist(playlistId: Long): List<TrackEntity> =
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            val playlist = database.phaseDao().getAllPlaylistsSnapshot().firstOrNull { it.id == playlistId }
+                ?: return@withContext emptyList()
+            val all = allTracks.value
+            if (playlist.isSmart && !playlist.smartRuleJson.isNullOrBlank()) {
+                val spec = com.example.core.library.playlists.SmartPlaylistSpec.fromJson(playlist.smartRuleJson)
+                return@withContext hub.evaluateSmartPlaylist(spec, all)
+            }
+            val byFp = all.associateBy { it.fingerprint }
+            database.phaseDao().getPlaylistTracksSnapshot(playlistId)
+                .sortedBy { it.position }
+                .mapNotNull { byFp[it.fingerprint] }
+        }
+
+    fun upsertCanvasItems(items: List<com.example.core.library.data.db.CanvasItemEntity>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            database.canvasDao().insertItems(items.map { it.copy(updatedAtMs = now) })
+        }
+    }
+
+    fun replaceCanvasBoardItems(
+        boardId: Long,
+        items: List<com.example.core.library.data.db.CanvasItemEntity>
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = database.canvasDao()
+            dao.deleteItemsForBoard(boardId)
+            if (items.isNotEmpty()) {
+                dao.insertItems(items)
+            }
+        }
+    }
+
+    fun deleteCanvasItems(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            database.canvasDao().deleteItemsByIds(ids)
+        }
     }
 }

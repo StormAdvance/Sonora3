@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
@@ -101,6 +102,7 @@ data class SonoraSelectionBarData(
     val onPlayNext: (() -> Unit)? = null,
     val onAddToQueue: (() -> Unit)? = null,
     val onAddToPlaylist: (() -> Unit)? = null,
+    val onAddToCanvas: (() -> Unit)? = null,
     val onToggleFavorite: (() -> Unit)? = null,
     val favoriteLabel: String = "Favorite",
     val isAllFavorited: Boolean = false,
@@ -210,6 +212,7 @@ fun SonoraSelectionActionBar(
     onPlayNext: (() -> Unit)? = null,
     onAddToQueue: (() -> Unit)? = null,
     onAddToPlaylist: (() -> Unit)? = null,
+    onAddToCanvas: (() -> Unit)? = null,
     onToggleFavorite: (() -> Unit)? = null,
     favoriteLabel: String = "Favorite",
     isAllFavorited: Boolean = false,
@@ -237,6 +240,7 @@ fun SonoraSelectionActionBar(
         onPlayNext = onPlayNext,
         onAddToQueue = onAddToQueue,
         onAddToPlaylist = onAddToPlaylist,
+        onAddToCanvas = onAddToCanvas,
         onToggleFavorite = onToggleFavorite,
         favoriteLabel = favoriteLabel,
         isAllFavorited = isAllFavorited,
@@ -442,6 +446,14 @@ private fun SonoraSelectionPillContent(
                                 leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = null) },
                                 onClick = { moreExpanded = false; fn() },
                                 modifier = Modifier.testTag("sel_add_queue")
+                            )
+                        }
+                        data.onAddToCanvas?.let { fn ->
+                            DropdownMenuItem(
+                                text = { Text("Add to Freestyle Canvas") },
+                                leadingIcon = { Icon(Icons.Rounded.DashboardCustomize, contentDescription = null) },
+                                onClick = { moreExpanded = false; fn() },
+                                modifier = Modifier.testTag("sel_add_canvas")
                             )
                         }
                         data.onToggleFavorite?.let { fn ->
@@ -682,7 +694,7 @@ fun shareTracks(context: Context, tracks: List<TrackEntity>) {
             if (t.artist.isNotBlank()) append(" — ${t.artist}")
             if (t.album.isNotBlank()) append(" (${t.album})")
         } else {
-            append("${tracks.size} songs from sonata:\n")
+            append("${tracks.size} songs from Sonata:\n")
             tracks.take(25).forEachIndexed { idx, t ->
                 append("${idx + 1}. ${t.title.ifBlank { t.displayName }}")
                 if (t.artist.isNotBlank()) append(" — ${t.artist}")

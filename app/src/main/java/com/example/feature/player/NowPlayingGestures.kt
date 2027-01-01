@@ -42,6 +42,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
@@ -376,6 +377,7 @@ fun NowPlayingOptionsDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val canvasActions = com.example.core.ui.LocalSonoraCanvasActions.current
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     if (showDeleteConfirm) {
@@ -419,6 +421,20 @@ fun NowPlayingOptionsDialog(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
                 )
                 OptionRow(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist") { onDismiss(); onAddToPlaylist() }
+                OptionRow(Icons.Rounded.DashboardCustomize, "Add to Freestyle Canvas") {
+                    canvasActions.addItem(
+                        com.example.core.ui.CanvasAddRequest(
+                            type = com.example.core.library.data.db.CanvasItemType.SONG,
+                            stableRef = "${item.title}|${item.artist}|${item.durationMs}",
+                            title = item.title,
+                            subtitle = item.artist,
+                            artUri = item.contentUri,
+                            artFilePath = item.filePath,
+                            artAlbumId = item.albumId
+                        )
+                    )
+                    onDismiss()
+                }
                 OptionRow(Icons.AutoMirrored.Rounded.PlaylistPlay, "Play next") { onDismiss(); onPlayNext() }
                 OptionRow(Icons.Rounded.QueueMusic, "Add to queue") { onDismiss(); onAddToQueue() }
                 OptionRow(Icons.Rounded.Album, "Go to album") { onDismiss(); onGoToAlbum() }

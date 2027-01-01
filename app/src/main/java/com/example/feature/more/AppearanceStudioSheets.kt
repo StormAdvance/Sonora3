@@ -52,7 +52,9 @@ import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -60,11 +62,17 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -118,7 +126,6 @@ import com.example.core.designsystem.TrackTransitionId
 import com.example.core.designsystem.VibrantPaletteChoice
 import com.example.core.designsystem.glassFallbackExplanation
 import com.example.core.designsystem.segmentedCardShape
-import com.example.core.designsystem.sonoraArabicFallbackFont
 import com.example.core.designsystem.sonoraPreviewBodyFont
 import com.example.core.designsystem.sonoraPreviewDisplayFont
 import com.example.core.library.tags.MultiValueConfig
@@ -449,178 +456,318 @@ fun ColorsAndMotionStudioSheet(
     onUpdate: ((ThemeConfig) -> ThemeConfig) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(
-            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Text("Colors, backgrounds & transitions", style = MaterialTheme.typography.headlineSmall)
-
-            Text("Theme mode", style = MaterialTheme.typography.titleSmall)
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                ThemeMode.entries.forEachIndexed { idx, mode ->
-                    SegmentedButton(
-                        selected = config.themeMode == mode,
-                        onClick = { onUpdate { it.copy(themeMode = mode) } },
-                        shape = SegmentedButtonDefaults.itemShape(idx, ThemeMode.entries.size),
-                        label = { Text(mode.label) }
-                    )
-                }
-            }
-
-            Text("Color palette energy", style = MaterialTheme.typography.titleSmall)
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                VibrantPaletteChoice.entries.forEachIndexed { idx, choice ->
-                    SegmentedButton(
-                        selected = config.paletteChoice == choice,
-                        onClick = { onUpdate { it.copy(paletteChoice = choice) } },
-                        shape = SegmentedButtonDefaults.itemShape(idx, VibrantPaletteChoice.entries.size),
-                        label = { Text(choice.label) }
-                    )
-                }
-            }
-
-            // Live background preview with all 13 new animated styles
-            Text("Now Playing background (${BackgroundStyleId.entries.size} styles)", style = MaterialTheme.typography.titleSmall)
-            Box(
-                modifier = Modifier.fillMaxWidth().height(132.dp).clip(RoundedCornerShape(24.dp))
-            ) {
-                SonoraAnimatedBackground(
-                    style = config.backgroundStyle,
-                    intensity = config.backgroundIntensity,
-                    speed = config.backgroundSpeed,
-                    active = true
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-                    modifier = Modifier.align(Alignment.BottomStart).padding(10.dp)
-                ) {
-                    Text(
-                        text = "${config.backgroundStyle.label} • ${config.backgroundStyle.subtitle}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                BackgroundStyleId.entries.forEach { bg ->
-                    val selected = config.backgroundStyle == bg
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier
-                            .width(86.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { onUpdate { it.copy(backgroundStyle = bg) } }
-                            .padding(2.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(60.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .border(
-                                    width = if (selected) 2.5.dp else 1.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                    shape = RoundedCornerShape(14.dp)
-                                )
-                        ) {
-                            SonoraAnimatedBackground(
-                                style = bg,
-                                intensity = config.backgroundIntensity,
-                                speed = config.backgroundSpeed,
-                                active = selected
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        BackHandler(onBack = onDismiss)
+        val cs = MaterialTheme.colorScheme
+        Scaffold(
+            containerColor = cs.background,
+            topBar = {
+                TopAppBar(
+                    title = { Text("Colors, backgrounds & motion", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    navigationIcon = {
+                        IconButton(onClick = onDismiss) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back"
                             )
-                            if (selected) {
-                                Icon(
-                                    Icons.Rounded.Check,
-                                    contentDescription = "Selected",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(16.dp)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = cs.background)
+                )
+            }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 36.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                // Section 1: Colors
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = cs.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("Colors", style = MaterialTheme.typography.titleMedium)
+                        Text("Theme mode", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                            ThemeMode.entries.forEachIndexed { idx, mode ->
+                                SegmentedButton(
+                                    selected = config.themeMode == mode,
+                                    onClick = { onUpdate { it.copy(themeMode = mode) } },
+                                    shape = SegmentedButtonDefaults.itemShape(idx, ThemeMode.entries.size),
+                                    label = { Text(mode.label, maxLines = 1) }
                                 )
                             }
                         }
-                        Text(
-                            text = bg.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+
+                        Text("Color palette energy", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                            VibrantPaletteChoice.entries.forEachIndexed { idx, choice ->
+                                SegmentedButton(
+                                    selected = config.paletteChoice == choice,
+                                    onClick = { onUpdate { it.copy(paletteChoice = choice) } },
+                                    shape = SegmentedButtonDefaults.itemShape(idx, VibrantPaletteChoice.entries.size),
+                                    label = { Text(choice.label, maxLines = 1) }
+                                )
+                            }
+                        }
+
+                        Text("Expressive Now Playing tint", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                        Text("Saturation: ${(config.expressiveBgSaturation * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                        Slider(
+                            value = config.expressiveBgSaturation,
+                            onValueChange = { v -> onUpdate { it.copy(expressiveBgSaturation = v) } },
+                            valueRange = 0.2f..1f
+                        )
+                        Text("Brightness: ${(config.expressiveBgBrightness * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                        Slider(
+                            value = config.expressiveBgBrightness,
+                            onValueChange = { v -> onUpdate { it.copy(expressiveBgBrightness = v) } },
+                            valueRange = 0.25f..0.95f
+                        )
+                        Text("Color strength: ${(config.expressiveBgStrength * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                        Slider(
+                            value = config.expressiveBgStrength,
+                            onValueChange = { v -> onUpdate { it.copy(expressiveBgStrength = v) } },
+                            valueRange = 0.2f..1f
                         )
                     }
                 }
-            }
-            Text("Intensity: ${(config.backgroundIntensity * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)
-            Slider(config.backgroundIntensity, { v -> onUpdate { it.copy(backgroundIntensity = v) } }, valueRange = 0f..1f)
-            Text("Speed: ${String.format("%.2f", config.backgroundSpeed)}×", style = MaterialTheme.typography.labelLarge)
-            Slider(config.backgroundSpeed, { v -> onUpdate { it.copy(backgroundSpeed = v) } }, valueRange = 0.2f..2f)
 
-            Text("Expressive Now Playing color", style = MaterialTheme.typography.titleSmall)
-            Text(
-                "Saturation: ${(config.expressiveBgSaturation * 100).toInt()}%",
-                style = MaterialTheme.typography.labelLarge
-            )
-            Slider(
-                value = config.expressiveBgSaturation,
-                onValueChange = { v -> onUpdate { it.copy(expressiveBgSaturation = v) } },
-                valueRange = 0.2f..1f
-            )
-            Text(
-                "Brightness: ${(config.expressiveBgBrightness * 100).toInt()}%",
-                style = MaterialTheme.typography.labelLarge
-            )
-            Slider(
-                value = config.expressiveBgBrightness,
-                onValueChange = { v -> onUpdate { it.copy(expressiveBgBrightness = v) } },
-                valueRange = 0.25f..0.95f
-            )
-            Text(
-                "Color strength: ${(config.expressiveBgStrength * 100).toInt()}%",
-                style = MaterialTheme.typography.labelLarge
-            )
-            Slider(
-                value = config.expressiveBgStrength,
-                onValueChange = { v -> onUpdate { it.copy(expressiveBgStrength = v) } },
-                valueRange = 0.2f..1f
-            )
-
-            Text("Track transition", style = MaterialTheme.typography.titleSmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                TrackTransitionId.entries.forEach { tr ->
-                    FilterChip(
-                        selected = config.trackTransition == tr,
-                        onClick = { onUpdate { it.copy(trackTransition = tr) } },
-                        label = { Text(tr.label) }
-                    )
+                // Section 2: Now Playing background (ONE live animated preview; all thumbnails static)
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = cs.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            "Now Playing background (${BackgroundStyleId.entries.size} styles)",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(168.dp)
+                                .clip(RoundedCornerShape(22.dp))
+                        ) {
+                            SonoraAnimatedBackground(
+                                style = config.backgroundStyle,
+                                intensity = config.backgroundIntensity,
+                                speed = config.backgroundSpeed,
+                                active = true
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = cs.surface.copy(alpha = 0.78f),
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(12.dp)
+                            ) {
+                                Text(
+                                    text = "${config.backgroundStyle.label} • ${config.backgroundStyle.subtitle}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            BackgroundStyleId.entries.forEach { bg ->
+                                val selected = config.backgroundStyle == bg
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .width(90.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable { onUpdate { it.copy(backgroundStyle = bg) } }
+                                        .padding(2.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(64.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .border(
+                                                width = if (selected) 2.5.dp else 1.dp,
+                                                color = if (selected) cs.primary else cs.outlineVariant,
+                                                shape = RoundedCornerShape(14.dp)
+                                            )
+                                    ) {
+                                        // All thumbnails stay static so only the main preview animates.
+                                        SonoraAnimatedBackground(
+                                            style = bg,
+                                            intensity = config.backgroundIntensity,
+                                            speed = config.backgroundSpeed,
+                                            active = false
+                                        )
+                                        if (selected) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = cs.primary,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(4.dp)
+                                                    .size(18.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.Check,
+                                                    contentDescription = "Selected",
+                                                    tint = cs.onPrimary,
+                                                    modifier = Modifier.padding(2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = bg.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) cs.primary else cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            "Intensity: ${(config.backgroundIntensity * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        Slider(
+                            value = config.backgroundIntensity,
+                            onValueChange = { v -> onUpdate { it.copy(backgroundIntensity = v) } },
+                            valueRange = 0f..1f
+                        )
+                        Text(
+                            "Speed: ${String.format("%.2f", config.backgroundSpeed)}×",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        Slider(
+                            value = config.backgroundSpeed,
+                            onValueChange = { v -> onUpdate { it.copy(backgroundSpeed = v) } },
+                            valueRange = 0.2f..2f
+                        )
+                    }
                 }
-            }
-            TrackTransitionLivePreview(transition = config.trackTransition, reduceMotion = config.reduceMotion)
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Reduce motion", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "Minimizes transitions, spinning visuals, and animated backgrounds.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                // Section 3: Track transition
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = cs.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("Track transition", style = MaterialTheme.typography.titleMedium)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TrackTransitionId.entries.forEach { tr ->
+                                FilterChip(
+                                    selected = config.trackTransition == tr,
+                                    onClick = { onUpdate { it.copy(trackTransition = tr) } },
+                                    label = { Text(tr.label) }
+                                )
+                            }
+                        }
+                        TrackTransitionLivePreview(transition = config.trackTransition, reduceMotion = config.reduceMotion)
+                    }
                 }
-                Switch(
-                    checked = config.reduceMotion,
-                    onCheckedChange = { enabled -> onUpdate { it.copy(reduceMotion = enabled) } }
-                )
+
+                // Section 4: Motion & Audio-reactive artwork
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = cs.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("Motion & audio-reactive art", style = MaterialTheme.typography.titleMedium)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Reduce motion", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Minimizes transitions, spinning visuals, and animated backgrounds.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = config.reduceMotion,
+                                onCheckedChange = { enabled -> onUpdate { it.copy(reduceMotion = enabled) } }
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Audio-reactive album art", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Pulses cover art softly from playback audio. Automatically off when paused, bypassed, or reduce motion is on.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = config.artReactiveEnabled,
+                                onCheckedChange = { enabled -> onUpdate { it.copy(artReactiveEnabled = enabled) } }
+                            )
+                        }
+                        if (config.artReactiveEnabled) {
+                            Text(
+                                "Pulse intensity: ${(config.artReactiveIntensity * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Slider(
+                                value = config.artReactiveIntensity,
+                                onValueChange = { v -> onUpdate { it.copy(artReactiveIntensity = v) } },
+                                valueRange = 0f..1f
+                            )
+                            Text(
+                                "Response: ${if (config.artReactiveBassBalance >= 0.65f) "Bass focus" else if (config.artReactiveBassBalance <= 0.35f) "Loudness focus" else "Balanced"} (${(config.artReactiveBassBalance * 100).toInt()}% bass)",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Slider(
+                                value = config.artReactiveBassBalance,
+                                onValueChange = { v -> onUpdate { it.copy(artReactiveBassBalance = v) } },
+                                valueRange = 0f..1f
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -744,13 +891,12 @@ fun FontsStudioSheet(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text("Typography (${FontPresetId.entries.size} collections)", style = MaterialTheme.typography.headlineSmall)
-            Text("Cairo is bundled automatically for Arabic script.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Pick your preferred display and body font pairing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             FontPresetId.entries.forEachIndexed { idx, preset ->
                 val selected = preset == current
                 val disp = remember(preset) { sonoraPreviewDisplayFont(preset) }
                 val body = remember(preset) { sonoraPreviewBodyFont(preset) }
-                val ar = remember { sonoraArabicFallbackFont() }
                 Surface(
                     shape = segmentedCardShape(idx, FontPresetId.entries.size, 22.dp, 8.dp),
                     color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
@@ -761,7 +907,6 @@ fun FontsStudioSheet(
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(preset.label, style = MaterialTheme.typography.titleLarge.copy(fontFamily = disp))
                             Text("${preset.displayLabel} · ${preset.bodyLabel} · 03:45", style = MaterialTheme.typography.bodySmall.copy(fontFamily = body), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("موسيقى · sonata", style = MaterialTheme.typography.bodySmall.copy(fontFamily = ar), color = MaterialTheme.colorScheme.primary)
                         }
                         if (selected) Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
                     }

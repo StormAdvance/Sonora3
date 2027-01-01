@@ -68,7 +68,7 @@ private data class TourStep(
 
 private val SONORA_TOUR_STEPS = listOf(
     TourStep(
-        title = "Welcome to sonata",
+        title = "Welcome to Sonata",
         body = "Your offline music library with live artwork colors, fast local indexing, and zero clutter.",
         hint = "Tip: Long-press any song to multi-select, queue, favorite, or tag in bulk.",
         icon = Icons.Rounded.AutoAwesome
@@ -82,7 +82,7 @@ private val SONORA_TOUR_STEPS = listOf(
     TourStep(
         title = "Folders & Smart Explorer",
         body = "Grant optional All Files Access in Folders & filters to browse only folders containing music and cache thumbnails in Music/.thumbnail.",
-        hint = "Tip: sonata preserves all ratings, moods, notes, and playlists across every rescan.",
+        hint = "Tip: Sonata preserves all ratings, moods, notes, and playlists across every rescan.",
         icon = Icons.Rounded.FolderOpen
     ),
     TourStep(

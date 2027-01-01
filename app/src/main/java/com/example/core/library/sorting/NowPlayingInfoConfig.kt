@@ -6,9 +6,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 enum class InfoTextSize(val id: String, val label: String, val fontSizeSp: Float, val rowHeightDp: Int) {
-    SMALL("small", "Small", 13f, 20),
-    MEDIUM("medium", "Medium", 17f, 26),
-    LARGE("large", "Large", 26f, 36);
+    SMALL("small", "Small", 14f, 22),
+    MEDIUM("medium", "Medium", 19f, 28),
+    LARGE("large", "Large", 29f, 40);
 
     companion object {
         fun fromId(id: String?): InfoTextSize =

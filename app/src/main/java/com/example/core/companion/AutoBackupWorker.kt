@@ -10,18 +10,20 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.core.library.data.db.SonoraDatabase
 import com.example.core.library.data.prefs.SettingsRepository
+import com.example.core.library.data.prefs.SonoraSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.io.File
+import java.io.FileInputStream
 import java.util.concurrent.TimeUnit
 
 /**
- * Periodic WorkManager worker that writes timestamped JSON backups of all user data
- * (ratings, favorites, tags, moods, notes, bookmarks, playlists, EQ, lyrics, play events)
- * into a user-picked SAF folder via [DocumentsContract], keeping the 5 newest backups.
+ * Periodic WorkManager worker checking whether a scheduled Sonata ZIP backup is due.
+ * - Uses calendar math for days/weeks/months via [BackupScheduleCalculator].
+ * - Writes `sonata-backup-YYYY-MM-DD-HHmmss.zip` into the direct folder path (preferred)
+ *   or legacy SAF tree URI (preserved for migrating users).
+ * - Prunes only auto backups (`manifest.isAuto == true`); never removes manual or unrelated files.
  */
 class AutoBackupWorker(
     appContext: Context,
@@ -31,18 +33,44 @@ class AutoBackupWorker(
     override suspend fun doWork(): Result {
         val settingsRepo = SettingsRepository(applicationContext)
         val settings = settingsRepo.settingsFlow.first()
-        if (!settings.autoBackupEnabled || settings.backupFolderTreeUri.isBlank()) {
+        if (!settings.autoBackupEnabled) return Result.success()
+        val hasFolder = settings.backupFolderPath.isNotBlank() || settings.backupFolderTreeUri.isNotBlank()
+        if (!hasFolder) return Result.success()
+
+        val unit = BackupScheduleUnit.fromId(settings.autoBackupUnit)
+        val now = System.currentTimeMillis()
+        if (!BackupScheduleCalculator.isBackupDue(settings.lastBackupMs, settings.autoBackupInterval, unit, now)) {
             return Result.success()
         }
+
         val db = SonoraDatabase.build(applicationContext)
         return try {
-            val wrote = writeBackupToSafFolder(
-                context = applicationContext,
-                database = db,
-                settingsRepo = settingsRepo,
-                treeUriString = settings.backupFolderTreeUri
-            )
-            if (wrote != null) Result.success() else Result.retry()
+            val cats = BackupCategory.parseCsv(settings.autoBackupCategoriesCsv)
+            val ok = if (settings.backupFolderPath.isNotBlank()) {
+                writeZipBackupToFolder(
+                    database = db,
+                    settingsRepo = settingsRepo,
+                    settings = settings,
+                    folder = File(settings.backupFolderPath),
+                    categories = cats,
+                    isAuto = true,
+                    keepAutoCount = settings.autoBackupKeepCount
+                ) != null
+            } else {
+                writeBackupToSafFolder(
+                    context = applicationContext,
+                    database = db,
+                    settingsRepo = settingsRepo,
+                    treeUriString = settings.backupFolderTreeUri,
+                    categories = cats,
+                    isAuto = true,
+                    keepAutoCount = settings.autoBackupKeepCount
+                ) != null
+            }
+            if (ok) Result.success() else Result.retry()
+        } catch (t: Throwable) {
+            settingsRepo.setLastBackupError(t.message ?: "Automatic backup failed")
+            Result.retry()
         } finally {
             db.close()
         }
@@ -50,9 +78,6 @@ class AutoBackupWorker(
 
     companion object {
         private const val WORK_NAME = "sonora_auto_backup"
-        private const val FILE_PREFIX = "sonora-backup-"
-        private const val FILE_SUFFIX = ".json"
-        private const val MAX_KEPT_BACKUPS = 5
 
         fun schedule(context: Context, enabled: Boolean) {
             val wm = WorkManager.getInstance(context.applicationContext)
@@ -60,7 +85,8 @@ class AutoBackupWorker(
                 wm.cancelUniqueWork(WORK_NAME)
                 return
             }
-            val request = PeriodicWorkRequestBuilder<AutoBackupWorker>(24, TimeUnit.HOURS)
+            // Daily periodic check survives reboot/Doze; calendar math enforces days/weeks/months.
+            val request = PeriodicWorkRequestBuilder<AutoBackupWorker>(12, TimeUnit.HOURS)
                 .build()
             wm.enqueueUniquePeriodicWork(
                 WORK_NAME,
@@ -69,17 +95,8 @@ class AutoBackupWorker(
             )
         }
 
-        suspend fun writeBackupToSafFolder(
-            context: Context,
-            database: SonoraDatabase,
-            settingsRepo: SettingsRepository,
-            treeUriString: String
-        ): String? = withContext(Dispatchers.IO) {
-            if (treeUriString.isBlank()) return@withContext null
-            val treeUri = runCatching { Uri.parse(treeUriString) }.getOrNull() ?: return@withContext null
-            val resolver = context.contentResolver
-            val settings = settingsRepo.settingsFlow.first()
-            val backupSettings = com.example.core.companion.BackupAppSettings(
+        fun buildAppSettingsSnapshot(settings: SonoraSettings): BackupAppSettings =
+            BackupAppSettings(
                 refreshOnStartup = settings.refreshOnStartup,
                 refreshOnFileChange = settings.refreshOnFileChange,
                 fontScalePercent = settings.fontScalePercent,
@@ -92,43 +109,121 @@ class AutoBackupWorker(
                 initialImportCutoffSec = settings.initialImportCutoffSec,
                 mixReshuffleSeed = settings.mixReshuffleSeed,
                 mixReshuffleEpochDay = settings.mixReshuffleEpochDay,
-                hiddenTrackFingerprints = settings.hiddenTrackFingerprints
+                hiddenTrackFingerprints = settings.hiddenTrackFingerprints,
+                scanFilterConfigJson = settings.scanSettings.scanFilterConfig.toJson(),
+                swipeActionsConfigJson = settings.swipeActions.toJson()
             )
-            val json = BackupManager.exportJson(database, settings.themeConfig, backupSettings)
-            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-            val fileName = "$FILE_PREFIX$stamp$FILE_SUFFIX"
 
-            val parentDocId = runCatching {
-                DocumentsContract.getTreeDocumentId(treeUri)
-            }.getOrNull() ?: return@withContext null
-
-            val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
-            val createdUri = runCatching {
-                DocumentsContract.createDocument(resolver, parentDocUri, "application/json", fileName)
-            }.getOrNull() ?: return@withContext null
-
-            val wrote = runCatching {
-                resolver.openOutputStream(createdUri, "wt")?.use { out ->
-                    out.write(json.toByteArray(Charsets.UTF_8))
-                    out.flush()
-                } ?: error("Cannot open backup output stream")
-                true
-            }.getOrDefault(false)
-
-            if (!wrote) {
-                runCatching { DocumentsContract.deleteDocument(resolver, createdUri) }
-                return@withContext null
-            }
-
-            pruneOldBackups(resolver, treeUri, parentDocId)
-            settingsRepo.setLastBackupMs(System.currentTimeMillis())
-            fileName
+        suspend fun writeZipBackupToFolder(
+            database: SonoraDatabase,
+            settingsRepo: SettingsRepository,
+            settings: SonoraSettings,
+            folder: File,
+            categories: Set<BackupCategory>,
+            isAuto: Boolean,
+            keepAutoCount: Int = 5
+        ): File? = withContext(Dispatchers.IO) {
+            runCatching {
+                if (!folder.exists() && !folder.mkdirs()) {
+                    error("Cannot create backup folder: ${folder.absolutePath}")
+                }
+                val fileName = BackupZipManager.formatBackupFileName()
+                val dest = File(folder, fileName)
+                BackupZipManager.exportToZipFile(
+                    outputFile = dest,
+                    database = database,
+                    categories = categories,
+                    themeConfig = settings.themeConfig,
+                    appSettings = buildAppSettingsSnapshot(settings),
+                    isAuto = isAuto
+                )
+                if (isAuto) pruneAutoBackupsInFolder(folder, keepAutoCount)
+                settingsRepo.setLastBackupMs(System.currentTimeMillis())
+                dest
+            }.onFailure { err ->
+                settingsRepo.setLastBackupError(err.message ?: "Backup write failed")
+            }.getOrNull()
         }
 
-        private fun pruneOldBackups(
+        private fun pruneAutoBackupsInFolder(folder: File, keepCount: Int) {
+            val files = folder.listFiles() ?: return
+            val records = files.mapNotNull { f ->
+                if (!f.isFile || !f.name.startsWith(BackupZipManager.FILE_PREFIX) || !f.name.endsWith(BackupZipManager.FILE_SUFFIX_ZIP)) {
+                    return@mapNotNull null
+                }
+                val manifest = BackupZipManager.readManifestFromZip(f) ?: return@mapNotNull null
+                BackupScheduleCalculator.BackupFileRecord(
+                    key = f.absolutePath,
+                    modifiedMs = if (manifest.createdAtMs > 0L) manifest.createdAtMs else f.lastModified(),
+                    isAutoBackup = manifest.isAuto
+                )
+            }
+            val toDelete = BackupScheduleCalculator.selectAutoBackupsToPrune(records, keepCount)
+            toDelete.forEach { path -> runCatching { File(path).delete() } }
+        }
+
+        suspend fun writeBackupToSafFolder(
+            context: Context,
+            database: SonoraDatabase,
+            settingsRepo: SettingsRepository,
+            treeUriString: String,
+            categories: Set<BackupCategory> = BackupCategory.ALL_SET,
+            isAuto: Boolean = false,
+            keepAutoCount: Int = 5
+        ): String? = withContext(Dispatchers.IO) {
+            if (treeUriString.isBlank()) return@withContext null
+            val treeUri = runCatching { Uri.parse(treeUriString) }.getOrNull() ?: return@withContext null
+            val resolver = context.contentResolver
+            val settings = settingsRepo.settingsFlow.first()
+            val fileName = BackupZipManager.formatBackupFileName()
+            val tempLocal = File(context.cacheDir, fileName)
+            try {
+                BackupZipManager.exportToZipFile(
+                    outputFile = tempLocal,
+                    database = database,
+                    categories = categories,
+                    themeConfig = settings.themeConfig,
+                    appSettings = buildAppSettingsSnapshot(settings),
+                    isAuto = isAuto
+                )
+                val parentDocId = runCatching {
+                    DocumentsContract.getTreeDocumentId(treeUri)
+                }.getOrNull() ?: return@withContext null
+                val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
+                val createdUri = runCatching {
+                    DocumentsContract.createDocument(resolver, parentDocUri, "application/zip", fileName)
+                }.getOrNull() ?: return@withContext null
+
+                val wrote = runCatching {
+                    resolver.openOutputStream(createdUri, "w")?.use { out ->
+                        FileInputStream(tempLocal).use { fis -> fis.copyTo(out) }
+                        out.flush()
+                    } ?: error("Cannot open backup output stream")
+                    true
+                }.getOrDefault(false)
+
+                if (!wrote) {
+                    runCatching { DocumentsContract.deleteDocument(resolver, createdUri) }
+                    settingsRepo.setLastBackupError("Could not write backup to selected SAF folder")
+                    return@withContext null
+                }
+
+                if (isAuto) pruneSafAutoBackups(resolver, treeUri, parentDocId, keepAutoCount)
+                settingsRepo.setLastBackupMs(System.currentTimeMillis())
+                fileName
+            } catch (t: Throwable) {
+                settingsRepo.setLastBackupError(t.message ?: "SAF backup failed")
+                null
+            } finally {
+                tempLocal.delete()
+            }
+        }
+
+        private fun pruneSafAutoBackups(
             resolver: android.content.ContentResolver,
             treeUri: Uri,
-            parentDocId: String
+            parentDocId: String,
+            keepCount: Int
         ) {
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
             val projection = arrayOf(
@@ -136,7 +231,7 @@ class AutoBackupWorker(
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME,
                 DocumentsContract.Document.COLUMN_LAST_MODIFIED
             )
-            val backups = mutableListOf<Triple<String, String, Long>>()
+            val records = mutableListOf<BackupScheduleCalculator.BackupFileRecord>()
             runCatching {
                 resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
                     val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
@@ -146,20 +241,27 @@ class AutoBackupWorker(
                         val docId = if (idIdx >= 0) cursor.getString(idIdx) else null
                         val name = if (nameIdx >= 0) cursor.getString(nameIdx) else null
                         val mod = if (modIdx >= 0) cursor.getLong(modIdx) else 0L
-                        if (!docId.isNullOrBlank() && name != null && name.startsWith(FILE_PREFIX) && name.endsWith(FILE_SUFFIX)) {
-                            backups.add(Triple(docId, name, mod))
+                        if (!docId.isNullOrBlank() && name != null &&
+                            name.startsWith(BackupZipManager.FILE_PREFIX) && name.endsWith(BackupZipManager.FILE_SUFFIX_ZIP)
+                        ) {
+                            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                            val manifest = resolver.openInputStream(docUri)?.use { BackupZipManager.readManifestFromStream(it) }
+                            if (manifest != null) {
+                                records.add(
+                                    BackupScheduleCalculator.BackupFileRecord(
+                                        key = docId,
+                                        modifiedMs = if (manifest.createdAtMs > 0L) manifest.createdAtMs else mod,
+                                        isAutoBackup = manifest.isAuto
+                                    )
+                                )
+                            }
                         }
                     }
                 }
             }
-            if (backups.size > MAX_KEPT_BACKUPS) {
-                backups
-                    .sortedByDescending { it.third }
-                    .drop(MAX_KEPT_BACKUPS)
-                    .forEach { (docId, _, _) ->
-                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                        runCatching { DocumentsContract.deleteDocument(resolver, docUri) }
-                    }
+            BackupScheduleCalculator.selectAutoBackupsToPrune(records, keepCount).forEach { docId ->
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                runCatching { DocumentsContract.deleteDocument(resolver, docUri) }
             }
         }
     }

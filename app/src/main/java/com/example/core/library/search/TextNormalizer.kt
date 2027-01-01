@@ -1,43 +1,33 @@
 package com.example.core.library.search
 
+import java.text.Normalizer
+import java.util.Locale
 import kotlin.math.min
 
 /**
- * Arabic & multilingual text normalization, typo-tolerant matching,
- * and structured query syntax parsing (e.g. `mood:calm year:>2015 format:flac fairuz`).
+ * Multilingual text normalization (case, Latin accents), typo-tolerant matching,
+ * and structured query syntax parsing (e.g. `mood:calm year:>2015 format:flac`).
  */
 object TextNormalizer {
 
-    // Arabic diacritics (tashkeel: U+064B..U+065F, U+0670) and tatweel (U+0640)
-    private val ARABIC_DIACRITICS_REGEX = Regex("[\\u064B-\\u065F\\u0670\\u0640]")
+    private val COMBINING_MARKS_REGEX = Regex("\\p{InCombiningDiacriticalMarks}+")
     private val MULTI_SPACE_REGEX = Regex("\\s+")
     private val FTS_UNSAFE_REGEX = Regex("[\"'*^():-]")
 
     /**
-     * Normalizes Latin + Arabic strings for consistent offline search:
+     * Normalizes strings for consistent offline search:
      * - Lowercases text
-     * - Unifies Arabic alef variants (أ إ آ ٱ -> ا)
-     * - Unifies ta marbuta (ة -> ه)
-     * - Unifies alif maqsura (ى -> ي)
-     * - Strips Arabic diacritics and tatweel
+     * - Strips Latin combining accents (e.g. é -> e) while leaving non-Latin scripts intact
      * - Collapses repeated whitespace
      */
     fun normalize(input: String): String {
         if (input.isBlank()) return ""
-        val sb = StringBuilder(input.length)
-        val stripped = input.replace(ARABIC_DIACRITICS_REGEX, "")
-        for (ch in stripped.lowercase()) {
-            val mapped = when (ch) {
-                'أ', 'إ', 'آ', 'ٱ' -> 'ا'
-                'ة' -> 'ه'
-                'ى' -> 'ي'
-                'ؤ' -> 'و'
-                'ئ' -> 'ي'
-                else -> ch
-            }
-            sb.append(mapped)
-        }
-        return sb.toString().replace(MULTI_SPACE_REGEX, " ").trim()
+        val decomposed = Normalizer.normalize(input, Normalizer.Form.NFD)
+        val stripped = COMBINING_MARKS_REGEX.replace(decomposed, "")
+        return Normalizer.normalize(stripped, Normalizer.Form.NFC)
+            .lowercase(Locale.ROOT)
+            .replace(MULTI_SPACE_REGEX, " ")
+            .trim()
     }
 
     /**
@@ -47,7 +37,7 @@ object TextNormalizer {
         val normalized = normalize(rawQuery).replace(FTS_UNSAFE_REGEX, " ")
         val tokens = normalized.split(' ').filter { it.isNotBlank() }
         if (tokens.isEmpty()) return ""
-        return tokens.joinToString(" AND ") { "${it}*" }
+        return tokens.joinToString(" ") { "${it}*" }
     }
 
     /**

@@ -114,7 +114,7 @@ import com.example.core.library.sorting.LocalPersonalStatesByFp
 import com.example.core.ui.AddToPlaylistSheet
 import com.example.core.ui.ConfirmRemoveSongsDialog
 import com.example.core.ui.InlineListSearchBar
-import com.example.core.ui.ListResumeChip
+import com.example.core.ui.MostPlayedCountBadge
 import com.example.core.ui.SonoraArtwork
 import com.example.core.ui.SonoraBatchRateDialog
 import com.example.core.ui.SonoraEmptyState
@@ -129,6 +129,7 @@ import com.example.core.ui.pickWeightedSurpriseIndex
 import com.example.core.ui.rememberFabVisibleOnScroll
 import com.example.core.ui.rememberMediaStoreDeleteRequester
 import com.example.core.ui.shareTracks
+import com.example.core.ui.sonoraListEdgeFade
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.BackHandler
@@ -264,7 +265,7 @@ fun LibraryScreen(
         NavTab.LIKED -> SortListKeys.LIKED
         NavTab.GENRES -> SortListKeys.GENRES
         NavTab.FOLDERS -> SortListKeys.FOLDERS
-        NavTab.HOME -> SortListKeys.SONGS
+        NavTab.HOME, NavTab.CANVAS -> SortListKeys.SONGS
     }
     val currentSort = settings.sortOptionFor(sortListKey)
     val listMemory by remember(sortListKey) {
@@ -450,7 +451,7 @@ fun LibraryScreen(
         NavTab.GENRES -> sortedGenres.size to { idx: Int -> sortedGenres.getOrNull(idx)?.name.orEmpty() }
         NavTab.FOLDERS -> sortedFolders.size to { idx: Int -> sortedFolders.getOrNull(idx)?.folderName.orEmpty() }
         NavTab.PLAYLISTS -> sortedPlaylists.size to { idx: Int -> sortedPlaylists.getOrNull(idx)?.name.orEmpty() }
-        NavTab.HOME -> 0 to { _: Int -> "" }
+        NavTab.HOME, NavTab.CANVAS -> 0 to { _: Int -> "" }
     }
 
     val heavyWeight = com.example.core.designsystem.sonoraHeavyWeight(tokens.themeConfig.fontPreset)
@@ -591,23 +592,7 @@ fun LibraryScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                 )
             }
-            if ((activeTab == NavTab.SONGS || activeTab == NavTab.LIKED)) {
-                listMemory?.let { mem ->
-                    val memTrack = trackByFp[mem.songFingerprint]
-                    val activeList = if (activeTab == NavTab.LIKED) sortedLiked else sortedTracks
-                    if (memTrack != null && activeList.any { it.fingerprint == mem.songFingerprint }) {
-                        ListResumeChip(
-                            memory = mem,
-                            trackTitle = memTrack.title,
-                            onResume = {
-                                val idx = activeList.indexOfFirst { it.fingerprint == mem.songFingerprint }
-                                if (idx >= 0) viewModel.playFromList(activeList, idx, contextKey = sortListKey, startPositionMs = mem.positionMs)
-                            },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
+
 
             if (itemCount == 0 && activeTab != NavTab.PLAYLISTS) {
                 val (emptyTitle, emptySub, ctaLabel, ctaAction) = when (activeTab) {
@@ -626,7 +611,13 @@ fun LibraryScreen(
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .sonoraListEdgeFade(
+                                listState = listState,
+                                topFadeHeight = 28.dp,
+                                bottomFadeHeight = (bottomPadding * 0.6f).coerceIn(64.dp, 128.dp)
+                            ),
                         contentPadding = PaddingValues(
                             start = 16.dp,
                             end = if (itemCount >= 18) 28.dp else 16.dp,
@@ -666,7 +657,8 @@ fun LibraryScreen(
                                         onEditTags = { onOpenTagEditor(listOf(track)) },
                                         onToggleFavorite = {
                                             viewModel.hub.setFavorite(track.fingerprint, track.fingerprint !in favoriteFps)
-                                        }
+                                        },
+                                        swipeContextList = sortedTracks
                                     )
                                 }
                             }
@@ -679,17 +671,15 @@ fun LibraryScreen(
                                     val likedKey = "liked_${track.id}_${track.fingerprint.take(10)}"
                                     if (canReorderLiked) {
                                         ReorderableItem(playlistReorderState, key = likedKey) { isDragging ->
-                                            Surface(
-                                                shape = segmentedCardShape(idx, displayedLiked.size, outerCorner = 22.dp, innerCorner = 8.dp),
-                                                color = if (isDragging) MaterialTheme.colorScheme.primaryContainer
-                                                else MaterialTheme.colorScheme.surfaceContainerLow,
+                                            SonoraTrackRow(
+                                                track = track,
+                                                index = idx,
+                                                count = displayedLiked.size,
+                                                isPlaying = isDragging || track.id == currentTrackId,
+                                                isFavorite = true,
+                                                enableSwipe = false,
                                                 onClick = { viewModel.playFromList(displayedLiked, idx, contextKey = SortListKeys.LIKED) },
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
+                                                leadingSlot = {
                                                     IconButton(
                                                         onClick = {},
                                                         modifier = Modifier.draggableHandle(
@@ -712,22 +702,8 @@ fun LibraryScreen(
                                                             tint = if (isDragging) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
                                                         )
                                                     }
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(
-                                                            text = track.title,
-                                                            style = MaterialTheme.typography.titleMedium,
-                                                            color = if (isDragging) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        Text(
-                                                            text = track.subtitleLine,
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = if (isDragging) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    }
+                                                },
+                                                trailingSlot = {
                                                     Text(
                                                         text = formatDuration(track.durationMs),
                                                         style = MaterialTheme.typography.labelMedium,
@@ -735,7 +711,7 @@ fun LibraryScreen(
                                                         modifier = Modifier.padding(end = 10.dp)
                                                     )
                                                 }
-                                            }
+                                            )
                                         }
                                     } else {
                                         val selected = track.id in selectedTrackIds
@@ -747,6 +723,7 @@ fun LibraryScreen(
                                             isFavorite = true,
                                             isSelectionMode = isSelectionMode,
                                             isSelected = selected,
+                                            swipeContextList = displayedLiked,
                                             onClick = {
                                                 if (isSelectionMode) {
                                                     selectedTrackIds = if (selected) selectedTrackIds - track.id else selectedTrackIds + track.id
@@ -1261,7 +1238,7 @@ fun LibraryScreen(
                                     }
                                 }
                             }
-                            NavTab.HOME -> Unit
+                            NavTab.HOME, NavTab.CANVAS -> Unit
                         }
                     }
 
@@ -1363,7 +1340,7 @@ fun LibraryScreen(
                     }
                     result
                 }
-                NavTab.HOME -> emptyList()
+                NavTab.HOME, NavTab.CANVAS -> emptyList()
             }
         }
         val selectedUiCount = if (isGroupTab) selectedGroupKeys.size else selectedTracks.size
@@ -1464,6 +1441,25 @@ fun LibraryScreen(
                 clearSelection()
             },
             onAddToPlaylist = if (selectedTracks.isNotEmpty() || isGroupTab) { { showAddToPlaylistSheet = true } } else null,
+            onAddToCanvas = if (selectedTracks.isNotEmpty()) {
+                val canvasActions = com.example.core.ui.LocalSonoraCanvasActions.current
+                {
+                    canvasActions.addItems(
+                        selectedTracks.map { t ->
+                            com.example.core.ui.CanvasAddRequest(
+                                type = com.example.core.library.data.db.CanvasItemType.SONG,
+                                stableRef = t.fingerprint,
+                                title = t.title.ifBlank { t.displayName },
+                                subtitle = t.artist.ifBlank { "Unknown artist" },
+                                artUri = t.contentUri,
+                                artFilePath = t.filePath,
+                                artAlbumId = t.albumId
+                            )
+                        }
+                    )
+                    clearSelection()
+                }
+            } else null,
             onToggleFavorite = if (selectedTracks.isNotEmpty()) {
                 {
                     viewModel.hub.setFavoriteBatch(selectedTracks.map { it.fingerprint }, !allFavSelected)
@@ -1652,7 +1648,7 @@ fun LibraryScreen(
                     }
                 }
             }
-            NavTab.HOME -> emptyList()
+            NavTab.HOME, NavTab.CANVAS -> emptyList()
         }
         AddToPlaylistSheet(
             playlists = playlists,
@@ -2122,6 +2118,11 @@ private fun LibraryDetailModal(
 
             LazyColumn(
                 state = lazyListState,
+                modifier = Modifier.sonoraListEdgeFade(
+                    listState = lazyListState,
+                    topFadeHeight = 20.dp,
+                    bottomFadeHeight = 40.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 itemsIndexed(
@@ -2129,19 +2130,21 @@ private fun LibraryDetailModal(
                     key = { _, t -> "${listKey}_${t.id}_${t.fingerprint.take(10)}" }
                 ) { idx, track ->
                     val stableKey = "${listKey}_${track.id}_${track.fingerprint.take(10)}"
+                    val isMostPlayedDetail = detail is LibraryDetail.SystemCollection && detail.id == "most_played"
+                    val playCountDetail = if (isMostPlayedDetail) personalStatesByFp[track.fingerprint]?.playCount ?: 0 else 0
                     if (canReorder) {
                         ReorderableItem(reorderState, key = stableKey) { isDragging ->
-                            Surface(
-                                shape = segmentedCardShape(idx, shownDetailTracks.size, outerCorner = 22.dp, innerCorner = 8.dp),
-                                color = if (isDragging) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceContainer,
+                            SonoraTrackRow(
+                                track = track,
+                                index = idx,
+                                count = shownDetailTracks.size,
+                                isPlaying = isDragging || track.id == currentTrackId,
+                                isFavorite = track.fingerprint in favoriteFps,
+                                suppressPlayCountBadge = isMostPlayedDetail,
+                                enableSwipe = false,
+                                outsideTrailingSlot = if (isMostPlayedDetail) ({ MostPlayedCountBadge(playCountDetail) }) else null,
                                 onClick = { onPlayFromList(shownDetailTracks, idx) },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
+                                leadingSlot = {
                                     IconButton(
                                         onClick = {},
                                         modifier = Modifier.draggableHandle(
@@ -2166,22 +2169,8 @@ private fun LibraryDetailModal(
                                             tint = if (isDragging) MaterialTheme.colorScheme.onPrimaryContainer else detailSubtitleInk
                                         )
                                     }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            track.title,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = if (isDragging) MaterialTheme.colorScheme.onPrimaryContainer else detailTitleInk,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            track.subtitleLine,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = if (isDragging) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else detailSubtitleInk,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                                },
+                                trailingSlot = {
                                     Text(
                                         formatDuration(track.durationMs),
                                         style = MaterialTheme.typography.labelMedium,
@@ -2189,7 +2178,7 @@ private fun LibraryDetailModal(
                                         modifier = Modifier.padding(end = 8.dp)
                                     )
                                 }
-                            }
+                            )
                         }
                     } else {
                         val isSel = track.id in selectedIds
@@ -2201,6 +2190,9 @@ private fun LibraryDetailModal(
                             isFavorite = track.fingerprint in favoriteFps,
                             isSelectionMode = isSelectionMode,
                             isSelected = isSel,
+                            suppressPlayCountBadge = isMostPlayedDetail,
+                            swipeContextList = displayTracks,
+                            outsideTrailingSlot = if (isMostPlayedDetail) ({ MostPlayedCountBadge(playCountDetail) }) else null,
                             onClick = {
                                 if (isSelectionMode) {
                                     selectedIds = if (isSel) selectedIds - track.id else selectedIds + track.id

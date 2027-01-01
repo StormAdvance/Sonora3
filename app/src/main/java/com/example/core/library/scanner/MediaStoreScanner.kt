@@ -8,6 +8,8 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import com.example.core.library.data.prefs.ScanSettings
+import com.kyant.taglib.AudioPropertiesReadStyle
+import com.kyant.taglib.TagLib
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -229,22 +231,39 @@ class MediaStoreScanner(private val context: Context) {
                     }
                 }
 
-                if (!unreadable && (bitrateKbps == null || sampleRateHz == null) && index <= enrichRetrieverLimit) {
-                    val retriever = MediaMetadataRetriever()
-                    try {
-                        retriever.setDataSource(context, uri)
-                        if (bitrateKbps == null) {
-                            bitrateKbps = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
-                                ?.toIntOrNull()?.div(1000)?.takeIf { it > 0 }
+                var finalDurationMs = durationMs
+                if (!unreadable && (finalDurationMs <= 0L || bitrateKbps == null || sampleRateHz == null) && index <= enrichRetrieverLimit) {
+                    runCatching {
+                        resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                            val audioProps = TagLib.getAudioProperties(pfd.detachFd(), AudioPropertiesReadStyle.Average)
+                            if (audioProps != null) {
+                                if (finalDurationMs <= 0L && audioProps.length > 0) finalDurationMs = audioProps.length * 1000L
+                                if (bitrateKbps == null && audioProps.bitrate > 0) bitrateKbps = audioProps.bitrate
+                                if (sampleRateHz == null && audioProps.sampleRate > 0) sampleRateHz = audioProps.sampleRate
+                            }
                         }
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            sampleRateHz = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)
-                                ?.toIntOrNull()?.takeIf { it > 0 }
+                    }
+                    if (finalDurationMs <= 0L || bitrateKbps == null || sampleRateHz == null) {
+                        val retriever = MediaMetadataRetriever()
+                        try {
+                            retriever.setDataSource(context, uri)
+                            if (finalDurationMs <= 0L) {
+                                finalDurationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                                    ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                            }
+                            if (bitrateKbps == null) {
+                                bitrateKbps = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
+                                    ?.toIntOrNull()?.div(1000)?.takeIf { it > 0 }
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && sampleRateHz == null) {
+                                sampleRateHz = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)
+                                    ?.toIntOrNull()?.takeIf { it > 0 }
+                            }
+                        } catch (_: Exception) {
+                            // Leave unavailable metadata null rather than guessing
+                        } finally {
+                            runCatching { retriever.release() }
                         }
-                    } catch (_: Exception) {
-                        // Leave unavailable metadata null rather than guessing
-                    } finally {
-                        runCatching { retriever.release() }
                     }
                 }
 
@@ -271,7 +290,7 @@ class MediaStoreScanner(private val context: Context) {
                         year = year,
                         trackNumber = trackNumber,
                         discNumber = discNumber,
-                        durationMs = durationMs,
+                        durationMs = finalDurationMs,
                         sizeBytes = sizeBytes,
                         mimeType = mimeType,
                         formatExtension = ext,

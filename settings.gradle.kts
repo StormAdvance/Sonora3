@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "sonata"
+rootProject.name = "Sonata"
 
 include(":app")

@@ -460,6 +460,181 @@ object SmartPlaylistEngine {
             )
         }
 
+        // 8 new mixes (Part 1, Phase 5.2)
+        // 1. Long journeys (6+ minutes)
+        val longJourneys = tracks.filter { it.durationMs >= 360_000L }
+            .sortedByDescending { it.durationMs }
+        if (longJourneys.size >= MIN_MIX_TRACKS) {
+            out.add(
+                HomeMix(
+                    id = "long_journeys",
+                    title = "Long journeys",
+                    subtitle = "Tracks 6 minutes or longer",
+                    tracks = longJourneys.take(50),
+                    isDailyRandom = false,
+                    iconKey = "long"
+                )
+            )
+        }
+
+        // 2. Back in rotation (played before, resting 14+ days)
+        val restingCutoffMs = nowMs - 14L * DAY_MS
+        val backInRotation = tracks.filter { t ->
+            val st = personalStates[t.fingerprint] ?: return@filter false
+            st.playCount >= 1 && st.lastPlayedAtMs != null && st.lastPlayedAtMs > 0L && st.lastPlayedAtMs <= restingCutoffMs
+        }.sortedWith(
+            compareByDescending<TrackEntity> { personalStates[it.fingerprint]?.playCount ?: 0 }
+                .thenBy { personalStates[it.fingerprint]?.lastPlayedAtMs ?: Long.MAX_VALUE }
+        )
+        if (backInRotation.size >= MIN_MIX_TRACKS) {
+            out.add(
+                HomeMix(
+                    id = "back_in_rotation",
+                    title = "Back in rotation",
+                    subtitle = "Previously played songs ready for a return",
+                    tracks = backInRotation.take(50),
+                    isDailyRandom = false,
+                    iconKey = "rotation"
+                )
+            )
+        }
+
+        // 3. Second chance (skipped before)
+        val secondChance = tracks.filter { (personalStates[it.fingerprint]?.skipCount ?: 0) >= 1 }
+            .sortedWith(
+                compareByDescending<TrackEntity> { personalStates[it.fingerprint]?.skipCount ?: 0 }
+                    .thenBy { personalStates[it.fingerprint]?.playCount ?: 0 }
+            )
+        if (secondChance.size >= MIN_MIX_TRACKS) {
+            out.add(
+                HomeMix(
+                    id = "second_chance",
+                    title = "Second chance",
+                    subtitle = "Skipped songs worth another listen",
+                    tracks = secondChance.take(50),
+                    isDailyRandom = false,
+                    iconKey = "second_chance"
+                )
+            )
+        }
+
+        // 4. Album openers (track #1)
+        val albumOpeners = tracks.filter { it.trackNumber == 1 }
+        if (albumOpeners.size >= MIN_MIX_TRACKS) {
+            out.add(
+                HomeMix(
+                    id = "album_openers",
+                    title = "Album openers",
+                    subtitle = "Track 1 from albums across your library",
+                    tracks = albumOpeners.shuffled(kotlin.random.Random(baseSeed + 71L)).take(50),
+                    isDailyRandom = true,
+                    iconKey = "openers"
+                )
+            )
+        }
+
+        // 5. One per artist
+        val distinctArtistTracks = tracks.filter { it.artist.isNotBlank() }
+            .groupBy { it.artist.trim().lowercase() }
+            .toSortedMap()
+            .values
+            .mapIndexed { idx, list ->
+                list[kotlin.random.Random(baseSeed + 83L + idx).nextInt(list.size)]
+            }
+        if (distinctArtistTracks.size >= MIN_MIX_TRACKS) {
+            out.add(
+                HomeMix(
+                    id = "one_per_artist",
+                    title = "One per artist",
+                    subtitle = "A single song from each artist",
+                    tracks = distinctArtistTracks.shuffled(kotlin.random.Random(baseSeed + 89L)).take(SURPRISE_MIX_SIZE),
+                    isDailyRandom = true,
+                    iconKey = "one_per_artist"
+                )
+            )
+        }
+
+        // 6. Top rated (4+ stars, ratingHalfStars >= 8)
+        val topRated = tracks.filter { (personalStates[it.fingerprint]?.ratingHalfStars ?: 0) >= 8 }
+            .sortedWith(
+                compareByDescending<TrackEntity> { personalStates[it.fingerprint]?.ratingHalfStars ?: 0 }
+                    .thenByDescending { personalStates[it.fingerprint]?.playCount ?: 0 }
+            )
+        if (topRated.size >= MIN_MIX_TRACKS) {
+            out.add(
+                HomeMix(
+                    id = "top_rated",
+                    title = "Top rated",
+                    subtitle = "Your 4 and 5 star favorites",
+                    tracks = topRated.take(50),
+                    isDailyRandom = false,
+                    iconKey = "star"
+                )
+            )
+        }
+
+        // 7. Fresh and unheard (added last 30 days & 0 plays)
+        val recentCutoffSec = (nowMs - RECENTLY_ADDED_MAX_DAYS * DAY_MS) / 1000L
+        val freshUnheard = tracks.filter { t ->
+            t.dateAddedEpochSec >= recentCutoffSec &&
+                (personalStates[t.fingerprint]?.playCount ?: 0) == 0
+        }.sortedByDescending { it.dateAddedEpochSec }
+        if (freshUnheard.size >= MIN_MIX_TRACKS) {
+            out.add(
+                HomeMix(
+                    id = "fresh_and_unheard",
+                    title = "Fresh and unheard",
+                    subtitle = "Added recently and not yet played",
+                    tracks = freshUnheard.take(50),
+                    isDailyRandom = false,
+                    iconKey = "fresh"
+                )
+            )
+        }
+
+        // 8. Night owl (calm/night genres/moods/tags or played between 22:00–04:59)
+        val nightKeywords = setOf(
+            "chill", "calm", "night", "ambient", "sleep", "acoustic", "jazz",
+            "lofi", "lo-fi", "piano", "classical", "slow", "ballad", "soft", "dream"
+        )
+        val moodNameById = moods.associate { it.id to it.name.lowercase() }
+        val tagNameById = tags.associate { it.id to it.name.lowercase() }
+        val nightMoodFps = trackMoods.filter { ref ->
+            val name = moodNameById[ref.moodId].orEmpty()
+            nightKeywords.any { name.contains(it) }
+        }.mapTo(HashSet()) { it.fingerprint }
+        val nightTagFps = trackTags.filter { ref ->
+            val name = tagNameById[ref.tagId].orEmpty()
+            nightKeywords.any { name.contains(it) }
+        }.mapTo(HashSet()) { it.fingerprint }
+        val cal = java.util.Calendar.getInstance()
+        val nightOwl = tracks.filter { t ->
+            val genreLower = t.genre.lowercase()
+            val matchesKeyword = nightKeywords.any { genreLower.contains(it) } ||
+                t.fingerprint in nightMoodFps ||
+                t.fingerprint in nightTagFps
+            val playedAtNight = personalStates[t.fingerprint]?.lastPlayedAtMs?.let { ms ->
+                if (ms <= 0L) false else {
+                    cal.timeInMillis = ms
+                    val h = cal.get(java.util.Calendar.HOUR_OF_DAY)
+                    h >= 22 || h < 5
+                }
+            } ?: false
+            matchesKeyword || playedAtNight
+        }
+        if (nightOwl.size >= MIN_MIX_TRACKS) {
+            out.add(
+                HomeMix(
+                    id = "night_owl",
+                    title = "Night owl",
+                    subtitle = "Late-night plays and mellow moods",
+                    tracks = nightOwl.shuffled(kotlin.random.Random(baseSeed + 97L)).take(50),
+                    isDailyRandom = false,
+                    iconKey = "night"
+                )
+            )
+        }
+
         return out
     }
 

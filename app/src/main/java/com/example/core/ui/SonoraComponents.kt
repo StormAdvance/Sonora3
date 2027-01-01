@@ -7,9 +7,10 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -60,11 +61,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.example.core.designsystem.SonoraMonoFont
+import com.example.core.designsystem.formatTrackNumberBadge
 import com.example.core.designsystem.listArtShape
+import com.example.core.designsystem.trackBadgeSafeInsetFraction
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -200,12 +207,12 @@ fun Modifier.squishyPress(
 }
 
 /**
- * M3 Expressive grouped segmented track row:
- * - Outer corners 24dp, inner corners 8dp (animating smoothly to full pill when playing!)
- * - 56dp scalloped "cookie" artwork mask powered by Coil 3
- * - 18sp medium title, 14sp "artist • album" supporting text
- * - Overflow menu inside a tonal pill (>= 48dp touch target)
- * - ZERO MP3 clutter badges, ZERO stagger delays on scroll.
+ * Single unified M3 Expressive song card used across the entire app:
+ * - Zero per-frame corner-radius animation: fixed idle/active shapes cross-fade cleanly via a
+ *   single alpha float inside `drawBehind` (~220 ms, no bounce).
+ * - Supports optional track number bubble, leading slot (drag handle), trailing slot,
+ *   outsideTrailingSlot (e.g. Most Played count badge outside the card surface),
+ *   and customizable left/right swipe actions.
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -225,100 +232,148 @@ fun SonoraTrackRow(
     onEditTags: (() -> Unit)? = null,
     onToggleFavorite: (() -> Unit)? = null,
     isFavorite: Boolean = false,
-    onOpenActions: (() -> Unit)? = null
+    onOpenActions: (() -> Unit)? = null,
+    trackNumber: Int? = null,
+    showDurationTrailing: Boolean = false,
+    leadingSlot: (@Composable () -> Unit)? = null,
+    trailingSlot: (@Composable () -> Unit)? = null,
+    outsideTrailingSlot: (@Composable () -> Unit)? = null,
+    suppressPlayCountBadge: Boolean = false,
+    artCacheOnly: Boolean = false,
+    enableSwipe: Boolean = true,
+    swipeContextList: List<TrackEntity>? = null,
+    rowTestTag: String = "track_row_${track.id}",
+    menuTestTag: String = "track_menu_${track.id}"
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val motion = SonoraTheme.tokens.motion
     val haptic = LocalHapticFeedback.current
+    val swipeDispatcher = LocalSonoraSwipeDispatcher.current
 
-    val targetTop = when {
-        isPlaying || isSelected -> 28.dp
-        index == 0 -> 24.dp
-        else -> 6.dp
+    val idleTop = if (index == 0) 24.dp else 6.dp
+    val idleBottom = if (index == count - 1) 24.dp else 6.dp
+    val idleShape = remember(idleTop, idleBottom) {
+        RoundedCornerShape(
+            topStart = idleTop,
+            topEnd = idleTop,
+            bottomStart = idleBottom,
+            bottomEnd = idleBottom
+        )
     }
-    val targetBottom = when {
-        isPlaying || isSelected -> 28.dp
-        index == count - 1 -> 24.dp
-        else -> 6.dp
-    }
-    val topCorner by animateDpAsState(targetTop, motion.expressiveSpring(), label = "row_top_corner")
-    val bottomCorner by animateDpAsState(targetBottom, motion.expressiveSpring(), label = "row_bottom_corner")
-    val shape = RoundedCornerShape(
-        topStart = topCorner,
-        topEnd = topCorner,
-        bottomStart = bottomCorner,
-        bottomEnd = bottomCorner
+    val activeShape = remember { RoundedCornerShape(28.dp) }
+    val isHighlighted = isPlaying || isSelected
+    val fadeSpec = if (motion.reduceMotion) snap<Float>() else tween<Float>(220, easing = FastOutSlowInEasing)
+    val activeProgress by animateFloatAsState(
+        targetValue = if (isHighlighted) 1f else 0f,
+        animationSpec = fadeSpec,
+        label = "row_state_fade"
     )
+    val targetShape = if (isHighlighted) activeShape else idleShape
 
     val cs = MaterialTheme.colorScheme
-    val bgColor by animateColorAsState(
-        targetValue = when {
-            isSelected -> cs.secondaryContainer
-            isPlaying -> cs.primaryContainer
-            else -> cs.surfaceContainer.copy(alpha = 0.88f)
-        },
-        animationSpec = motion.snappySpring(),
-        label = "row_bg"
+    val idleBg = cs.surfaceContainer.copy(alpha = 0.88f)
+    val activeBg = if (isSelected) cs.secondaryContainer else cs.primaryContainer
+    val titleColor = lerp(cs.onSurface, if (isSelected) cs.onSecondaryContainer else cs.onPrimaryContainer, activeProgress)
+    val subtitleColor = lerp(
+        cs.onSurfaceVariant,
+        if (isSelected) cs.onSecondaryContainer.copy(alpha = 0.78f) else cs.onPrimaryContainer.copy(alpha = 0.80f),
+        activeProgress
     )
-    val titleColor = when {
-        isSelected -> cs.onSecondaryContainer
-        isPlaying -> cs.onPrimaryContainer
-        else -> cs.onSurface
-    }
-    val subtitleColor = when {
-        isSelected -> cs.onSecondaryContainer.copy(alpha = 0.78f)
-        isPlaying -> cs.onPrimaryContainer.copy(alpha = 0.80f)
-        else -> cs.onSurfaceVariant
-    }
 
-    Surface(
-        shape = shape,
-        color = bgColor,
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 72.dp)
-            .squishyPress(interactionSource, pressedScale = 0.985f)
-            .clip(shape)
-            .combinedClickable(
-                interactionSource = interactionSource,
-                indication = androidx.compose.material3.ripple(),
-                onClick = onClick,
-                onLongClick = onLongClick?.let { longAction ->
-                    {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        longAction()
+    val rowBody: @Composable (Modifier) -> Unit = { bodyMod ->
+        Box(
+            modifier = bodyMod
+                .fillMaxWidth()
+                .heightIn(min = 72.dp)
+                .squishyPress(interactionSource, pressedScale = 0.985f)
+                .drawBehind {
+                    val p = activeProgress
+                    if (p <= 0.001f) {
+                        val outline = idleShape.createOutline(size, layoutDirection, this)
+                        drawOutline(outline, color = idleBg)
+                    } else if (p >= 0.999f) {
+                        val outline = activeShape.createOutline(size, layoutDirection, this)
+                        drawOutline(outline, color = activeBg)
+                    } else {
+                        val idleOutline = idleShape.createOutline(size, layoutDirection, this)
+                        drawOutline(idleOutline, color = idleBg, alpha = 1f - p)
+                        val activeOutline = activeShape.createOutline(size, layoutDirection, this)
+                        drawOutline(activeOutline, color = activeBg, alpha = p)
                     }
                 }
-            )
-            .then(
-                if (isSelected) Modifier.border(1.5.dp, cs.primary, shape)
-                else Modifier
-            )
-            .testTag("track_row_${track.id}")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            val artShapes = SonoraTheme.tokens.themeConfig.shapes
-            val listArtShape = remember(artShapes) { artShapes.listArtShape() }
-            Box(modifier = Modifier.size(56.dp)) {
-                SonoraArtwork(
-                    contentUri = track.contentUri,
-                    filePath = track.filePath,
-                    albumId = track.albumId,
-                    contentDescription = track.title,
-                    shape = listArtShape,
-                    iconSize = 22.dp,
-                    maxDecodePx = 168,
-                    songId = track.id,
-                    lastModifiedMs = track.lastModifiedMs,
-                    sizeBytes = track.sizeBytes,
-                    modifier = Modifier.matchParentSize()
+                .clip(targetShape)
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = androidx.compose.material3.ripple(),
+                    onClick = onClick,
+                    onLongClick = onLongClick?.let { longAction ->
+                        {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            longAction()
+                        }
+                    }
                 )
+                .then(
+                    if (isSelected) Modifier.border(1.5.dp, cs.primary, targetShape)
+                    else Modifier
+                )
+                .testTag(rowTestTag)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = if (leadingSlot != null) 4.dp else 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (leadingSlot != null) 8.dp else 12.dp)
+            ) {
+                if (leadingSlot != null) {
+                    leadingSlot()
+                }
+                val artShapes = SonoraTheme.tokens.themeConfig.shapes
+                val listArtShape = remember(artShapes) { artShapes.listArtShape() }
+                val badgeLabel = remember(trackNumber) { formatTrackNumberBadge(trackNumber) }
+                val (safeX, safeY) = remember(artShapes) { trackBadgeSafeInsetFraction(artShapes.resolved().listArt) }
+                Box(modifier = Modifier.size(56.dp)) {
+                    SonoraArtwork(
+                        contentUri = track.contentUri,
+                        filePath = track.filePath,
+                        albumId = track.albumId,
+                        contentDescription = track.title,
+                        shape = listArtShape,
+                        iconSize = 22.dp,
+                        maxDecodePx = 168,
+                        songId = track.id,
+                        lastModifiedMs = track.lastModifiedMs,
+                        sizeBytes = track.sizeBytes,
+                        cacheOnly = artCacheOnly,
+                        modifier = Modifier.matchParentSize()
+                    )
+                    if (badgeLabel != null && !isSelected) {
+                        BoxWithConstraints(modifier = Modifier.matchParentSize()) {
+                            val padStart = maxWidth * safeX
+                            val padTop = maxHeight * safeY
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isPlaying) cs.primary else cs.inverseSurface.copy(alpha = 0.88f),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(start = padStart, top = padTop)
+                                    .testTag("track_number_bubble_${track.id}")
+                            ) {
+                                Text(
+                                    text = badgeLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = SonoraMonoFont,
+                                        fontSize = MaterialTheme.typography.labelSmall.fontSize * 0.82f,
+                                        lineHeight = MaterialTheme.typography.labelSmall.lineHeight * 0.82f
+                                    ),
+                                    color = if (isPlaying) cs.onPrimary else cs.inverseOnSurface,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                    }
                 if (isSelected) {
                     Box(
                         modifier = Modifier
@@ -340,11 +395,11 @@ fun SonoraTrackRow(
             val metadataConfig = LocalSongMetadataDisplayConfig.current
             val personalStates = LocalPersonalStatesByFp.current
             val personalState = personalStates[track.fingerprint]
-            val nextBadges = remember(metadataConfig, track.id, track.year, track.album, track.artist, track.genre, track.durationMs, track.trackNumber, track.folderName, track.formatExtension, track.sampleRateHz, track.bitrateKbps, track.bitDepth, personalState) {
-                metadataConfig.formatNextToTitleBadges(track, personalState)
+            val nextBadges = remember(metadataConfig, suppressPlayCountBadge, track.id, track.year, track.album, track.artist, track.genre, track.durationMs, track.trackNumber, track.folderName, track.formatExtension, track.sampleRateHz, track.bitrateKbps, track.bitDepth, personalState) {
+                metadataConfig.formatNextToTitleBadges(track, personalState, suppressPlayCount = suppressPlayCountBadge)
             }
-            val underLine = remember(metadataConfig, track.id, track.year, track.album, track.artist, track.genre, track.durationMs, track.trackNumber, track.folderName, track.formatExtension, track.sampleRateHz, track.bitrateKbps, track.bitDepth, personalState) {
-                metadataConfig.formatUnderTitleLine(track, personalState)
+            val underLine = remember(metadataConfig, suppressPlayCountBadge, track.id, track.year, track.album, track.artist, track.genre, track.durationMs, track.trackNumber, track.folderName, track.formatExtension, track.sampleRateHz, track.bitrateKbps, track.bitDepth, personalState) {
+                metadataConfig.formatUnderTitleLine(track, personalState, suppressPlayCount = suppressPlayCountBadge)
             }
             val badgeBg = when {
                 isSelected -> cs.primary.copy(alpha = 0.16f)
@@ -435,7 +490,9 @@ fun SonoraTrackRow(
                 }
             }
 
-            if (isSelectionMode) {
+            if (trailingSlot != null) {
+                trailingSlot()
+            } else if (isSelectionMode) {
                 Box(
                     modifier = Modifier
                         .size(48.dp),
@@ -464,12 +521,20 @@ fun SonoraTrackRow(
                     }
                 }
             } else {
+                if (showDurationTrailing) {
+                    Text(
+                        text = formatDuration(track.durationMs),
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = SonoraMonoFont),
+                        color = subtitleColor,
+                        maxLines = 1
+                    )
+                }
                 val songActions = LocalSonoraSongActions.current
                 IconButton(
                     onClick = {
                         onOpenActions?.invoke() ?: songActions.open(SongActionRequest(track = track))
                     },
-                    modifier = Modifier.testTag("track_menu_${track.id}")
+                    modifier = Modifier.testTag(menuTestTag)
                 ) {
                     Box(
                         modifier = Modifier
@@ -490,6 +555,87 @@ fun SonoraTrackRow(
                     }
                 }
             }
+            }
+        }
+    }
+
+    val swipeEnabled = enableSwipe && !isSelectionMode && leadingSlot == null
+    if (outsideTrailingSlot != null) {
+        Row(
+            modifier = modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SonoraSwipeRowContainer(
+                swipeRightAction = swipeDispatcher.config.swipeRight,
+                swipeLeftAction = swipeDispatcher.config.swipeLeft,
+                enabled = swipeEnabled,
+                shape = targetShape,
+                onTriggerRight = {
+                    swipeDispatcher.onExecute(swipeDispatcher.config.swipeRight, track, index, swipeContextList)
+                },
+                onTriggerLeft = {
+                    swipeDispatcher.onExecute(swipeDispatcher.config.swipeLeft, track, index, swipeContextList)
+                },
+                modifier = Modifier.weight(1f)
+            ) {
+                rowBody(Modifier)
+            }
+            outsideTrailingSlot()
+        }
+    } else {
+        SonoraSwipeRowContainer(
+            swipeRightAction = swipeDispatcher.config.swipeRight,
+            swipeLeftAction = swipeDispatcher.config.swipeLeft,
+            enabled = swipeEnabled,
+            shape = targetShape,
+            onTriggerRight = {
+                swipeDispatcher.onExecute(swipeDispatcher.config.swipeRight, track, index, swipeContextList)
+            },
+            onTriggerLeft = {
+                swipeDispatcher.onExecute(swipeDispatcher.config.swipeLeft, track, index, swipeContextList)
+            },
+            modifier = modifier
+        ) {
+            rowBody(Modifier)
+        }
+    }
+}
+
+/**
+ * Small play-count badge rendered beside a [SonoraTrackRow] (outside the card surface)
+ * strictly on Most Played lists (Item 1.3).
+ */
+@Composable
+fun MostPlayedCountBadge(
+    playCount: Int,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = cs.primaryContainer.copy(alpha = 0.85f),
+        modifier = modifier
+            .heightIn(min = 36.dp)
+            .testTag("most_played_count_badge")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = playCount.toString(),
+                style = MaterialTheme.typography.labelLarge.copy(fontFamily = SonoraMonoFont),
+                color = cs.onPrimaryContainer,
+                maxLines = 1
+            )
+            Text(
+                text = if (playCount == 1) "play" else "plays",
+                style = MaterialTheme.typography.labelSmall,
+                color = cs.onPrimaryContainer.copy(alpha = 0.78f),
+                maxLines = 1
+            )
         }
     }
 }

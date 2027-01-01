@@ -1,7 +1,6 @@
 package com.example.core.library.tags
 
 import com.example.core.library.data.db.TrackEntity
-import java.nio.charset.Charset
 import java.util.Locale
 
 data class TagEditDraft(
@@ -27,8 +26,7 @@ data class LibraryHealthReport(
 )
 
 /**
- * Pure tag editing, filename pattern parsing, Arabic encoding repair (Mojibake fix),
- * and non-destructive library health & duplicate detection.
+ * Pure tag editing, filename pattern parsing, and non-destructive library health & duplicate detection.
  */
 object TagTools {
 
@@ -36,7 +34,7 @@ object TagTools {
         val clean = input.replace('_', ' ').trim().replace(Regex("\\s+"), " ")
         if (!titleCase || clean.isEmpty()) return clean
         return clean.split(" ").joinToString(" ") { word ->
-            if (word.any { it in '\u0600'..'\u06FF' }) word
+            if (word.any { it.code > 0x024F }) word
             else word.lowercase(Locale.ROOT).replaceFirstChar { it.titlecase(Locale.ROOT) }
         }
     }
@@ -116,23 +114,6 @@ object TagTools {
 
     private fun sanitizeFileName(raw: String): String =
         raw.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim()
-
-    /**
-     * Repairs garbled Arabic text decoded incorrectly as ISO-8859-1 / Windows-1252 instead of Windows-1256.
-     * Returns the candidate string only if decoding genuinely increases Arabic Unicode characters.
-     */
-    fun repairArabicMojibake(garbled: String): String {
-        if (garbled.isBlank()) return garbled
-        val origArabic = garbled.count { it in '\u0600'..'\u06FF' }
-        val candidates = listOf("ISO-8859-1", "windows-1252").mapNotNull { src ->
-            runCatching {
-                val rawBytes = garbled.toByteArray(Charset.forName(src))
-                String(rawBytes, Charset.forName("windows-1256"))
-            }.getOrNull()
-        }
-        val best = candidates.maxByOrNull { cand -> cand.count { it in '\u0600'..'\u06FF' } } ?: return garbled
-        return if (best.count { it in '\u0600'..'\u06FF' } > origArabic) best else garbled
-    }
 
     /**
      * Computes a non-destructive health & duplicates report over the active library.

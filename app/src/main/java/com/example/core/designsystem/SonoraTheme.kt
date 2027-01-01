@@ -266,7 +266,8 @@ fun SonoraTheme(
     val fontScaleFactor = fontScalePercent.coerceIn(80, 140) / 100f
     CompositionLocalProvider(
         LocalSonoraTokens provides tokens,
-        LocalSonoraFontScale provides fontScaleFactor
+        LocalSonoraFontScale provides fontScaleFactor,
+        LocalLayoutDirection provides LayoutDirection.Ltr
     ) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,
@@ -274,7 +275,6 @@ fun SonoraTheme(
             shapes = SonoraBaseShapes,
             typography = sonoraTypography(
                 preset = themeConfig.fontPreset,
-                isRtl = isRtl,
                 fontScaleFactor = fontScaleFactor
             ),
             content = content

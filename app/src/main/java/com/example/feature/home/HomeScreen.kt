@@ -15,15 +15,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.NightsStay
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
@@ -87,11 +88,14 @@ import com.example.core.library.data.db.NoteEntity
 import com.example.core.library.data.db.TrackMoodCrossRef
 import com.example.core.library.data.db.TrackPersonalStateEntity
 import java.io.File
+import androidx.compose.foundation.layout.width
+import com.example.core.companion.ListeningStatsReport
 import com.example.core.ui.AddToPlaylistSheet
 import com.example.core.ui.SonoraEmptyState
 import com.example.core.ui.SonoraSelectionActionBar
 import com.example.core.ui.SonoraTrackRow
 import com.example.core.ui.shareTracks
+import com.example.core.ui.sonoraListEdgeFade
 import dev.chrisbanes.haze.hazeSource
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -124,6 +128,7 @@ fun HomeScreen(
     trackTags: List<com.example.core.library.data.db.TrackTagCrossRef> = emptyList(),
     allNotes: List<NoteEntity> = emptyList(),
     personalStates: Map<String, TrackPersonalStateEntity> = emptyMap(),
+    statsReport: ListeningStatsReport = ListeningStatsReport(),
     onReshuffleMixes: () -> Unit = {},
     onOpenStats: () -> Unit = {},
     onOpenDuplicates: () -> Unit = {}
@@ -227,6 +232,7 @@ fun HomeScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
+                .sonoraListEdgeFade(listState)
                 .then(if (hazeState != null) Modifier.hazeSource(hazeState) else Modifier),
             contentPadding = PaddingValues(
                 start = 16.dp,
@@ -311,21 +317,28 @@ fun HomeScreen(
                 }
             }
 
-            if (scanStatus.isScanning) {
+            if (scanStatus.isScanning && (scanStatus.isInitialIndex || scanStatus.isFullReindex)) {
                 item(key = "home_scan_banner", contentType = "banner") {
                     val p = scanStatus.progress
                     Surface(
                         shape = RoundedCornerShape(24.dp),
                         color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_scan_banner")
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = if (p != null && p.total > 0) "Scanning ${p.scanned} / ${p.total}"
-                                else "Scanning your music library…",
+                                text = if (p != null && p.total > 0) {
+                                    if (scanStatus.isFullReindex) "Reindexing ${p.scanned} / ${p.total}"
+                                    else "Scanning your library ${p.scanned} / ${p.total}"
+                                } else {
+                                    if (scanStatus.isFullReindex) "Reindexing your library…"
+                                    else "Scanning your library…"
+                                },
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
@@ -412,13 +425,6 @@ fun HomeScreen(
                             leadingIcon = { Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(18.dp)) },
                             label = { Text("Mood mix") },
                             modifier = Modifier.testTag("home_chip_mood_mix")
-                        )
-                        FilterChip(
-                            selected = false,
-                            onClick = onOpenStats,
-                            leadingIcon = { Icon(Icons.Rounded.BarChart, null, modifier = Modifier.size(18.dp)) },
-                            label = { Text("Stats & Recap") },
-                            modifier = Modifier.testTag("home_chip_stats")
                         )
                         FilterChip(
                             selected = false,
@@ -516,43 +522,57 @@ fun HomeScreen(
                         }
                     }
 
-                    item(key = "home_mixes_row", contentType = "mixes") {
-                        Row(
+                    item(key = "home_mixes_grid", contentType = "mixes") {
+                        val rows = if (homeMixes.size >= 2) 2 else 1
+                        val gridHeight = if (rows == 2) 244.dp else 118.dp
+                        LazyHorizontalGrid(
+                            rows = GridCells.Fixed(rows),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                .height(gridHeight)
+                                .testTag("home_mixes_grid"),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(end = 36.dp)
                         ) {
-                            homeMixes.forEach { mix ->
+                            gridItems(
+                                items = homeMixes,
+                                key = { it.id },
+                                contentType = { "mix_card" }
+                            ) { mix ->
                                 Surface(
                                     shape = RoundedCornerShape(22.dp),
                                     color = if (mix.isDailyRandom) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
                                     else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
                                     onClick = { onPlayFromList(mix.tracks, 0) },
                                     modifier = Modifier
-                                        .widthIn(min = 196.dp, max = 236.dp)
+                                        .width(214.dp)
                                         .testTag("home_mix_${mix.id}")
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Text(
-                                            text = mix.title,
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = if (mix.isDailyRandom) MaterialTheme.colorScheme.onTertiaryContainer
-                                            else MaterialTheme.colorScheme.onSecondaryContainer,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = mix.subtitle,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = (if (mix.isDailyRandom) MaterialTheme.colorScheme.onTertiaryContainer
-                                            else MaterialTheme.colorScheme.onSecondaryContainer).copy(alpha = 0.8f),
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = mix.title,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = if (mix.isDailyRandom) MaterialTheme.colorScheme.onTertiaryContainer
+                                                else MaterialTheme.colorScheme.onSecondaryContainer,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = mix.subtitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = (if (mix.isDailyRandom) MaterialTheme.colorScheme.onTertiaryContainer
+                                                else MaterialTheme.colorScheme.onSecondaryContainer).copy(alpha = 0.8f),
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                         Text(
                                             text = "${mix.tracks.size} songs",
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -576,34 +596,16 @@ fun HomeScreen(
                     }
                 }
 
-                // Library summary tiles
-                item(key = "home_stats_row", contentType = "stats") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SummaryTile(
-                            label = "Songs",
-                            value = counts.trackCount.toString(),
-                            icon = Icons.Rounded.LibraryMusic,
-                            onClick = { onNavigateTab(NavTab.SONGS) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        SummaryTile(
-                            label = "Albums",
-                            value = counts.albumCount.toString(),
-                            icon = Icons.Rounded.Album,
-                            onClick = { onNavigateTab(NavTab.ALBUMS) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        SummaryTile(
-                            label = "Artists",
-                            value = counts.artistCount.toString(),
-                            icon = Icons.Rounded.Person,
-                            onClick = { onNavigateTab(NavTab.ARTISTS) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                // Full-width Stats & Recap section directly under Made for you
+                item(key = "home_stats_recap_section", contentType = "stats_recap") {
+                    HomeStatsRecapCard(
+                        statsReport = statsReport,
+                        onClick = onOpenStats,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                            .testTag("home_stats_recap_card")
+                    )
                 }
 
                 if (recentlyAdded.isNotEmpty()) {
@@ -789,13 +791,25 @@ private fun MoodMixSheet(
 }
 
 @Composable
-private fun SummaryTile(
-    label: String,
-    value: String,
-    icon: ImageVector,
+private fun HomeStatsRecapCard(
+    statsReport: ListeningStatsReport,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val totalMinutes = statsReport.totalListeningMs / 60_000L
+    val timeLabel = when {
+        totalMinutes >= 60 -> {
+            val h = totalMinutes / 60
+            val m = totalMinutes % 60
+            if (m > 0) "${h}h ${m}m" else "${h}h"
+        }
+        totalMinutes > 0 -> "${totalMinutes}m"
+        statsReport.totalPlays > 0 -> "< 1m"
+        else -> "0m"
+    }
+    val topSong = statsReport.topTracks.firstOrNull()
+    val topArtist = statsReport.topArtists.firstOrNull()
+
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -803,36 +817,115 @@ private fun SummaryTile(
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Surface(
-                shape = SonoraExpressiveShapes.Cookie7Shape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier.size(36.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(18.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = SonoraExpressiveShapes.Cookie7Shape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.BarChart,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = "Stats & Recap",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (statsReport.totalPlays == 0) "No plays recorded yet"
+                            else "${statsReport.totalPlays} plays all time",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "Open Stats & Recap",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (statsReport.totalPlays == 0) {
+                Text(
+                    text = "Play a few songs to see your listening time, top song, and top artist here.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    HomeStatMiniBlock(
+                        label = "Listening time",
+                        value = timeLabel,
+                        modifier = Modifier.weight(1f)
+                    )
+                    HomeStatMiniBlock(
+                        label = "Top song",
+                        value = topSong?.label ?: "—",
+                        modifier = Modifier.weight(1.3f)
+                    )
+                    HomeStatMiniBlock(
+                        label = "Top artist",
+                        value = topArtist?.label ?: "—",
+                        modifier = Modifier.weight(1.2f)
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HomeStatMiniBlock(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
             Text(
-                text = value,
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface,
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = label,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
+                text = value,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
 }
+
